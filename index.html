@@ -127,17 +127,40 @@
         </button>
       </div>
 
-      <!-- Login Form -->
+      <!-- Aviso automático si existen datos locales anteriores en este navegador -->
+      <div id="auth-legacy-banner" class="hidden p-3 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/30 space-y-2">
+        <div class="flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200">
+          <i data-lucide="database-backup" class="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400"></i>
+          <div>
+            <div class="font-bold">Datos locales anteriores detectados</div>
+            <p id="auth-legacy-count" class="text-[11px] opacity-90 mt-0.5">Puedes respaldarlos en JSON ahora o migrarlos a la nube al iniciar sesión.</p>
+          </div>
+        </div>
+        <button type="button" id="btn-export-legacy-auth" class="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+          <i data-lucide="download" class="w-3.5 h-3.5"></i>
+          Exportar respaldo local (.json)
+        </button>
+      </div>
+
+      <!-- Login / Registro con usuario (o correo) en Firebase Authentication -->
       <form id="auth-login-form" class="space-y-3.5">
         <div>
           <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Usuario o correo</label>
           <input id="login-username" type="text" autocomplete="username" required placeholder="Ej. jj_admin"
             class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
+          <p class="text-[11px] text-slate-400 mt-1">
+            Puedes usar solo tu usuario (sin correo real); se vincula en la nube para sincronizarse igual en cualquier computadora.
+          </p>
         </div>
         <div>
-          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Contraseña</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300">Contraseña</label>
+            <button type="button" id="btn-forgot-password" class="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline">
+              ¿Olvidaste tu contraseña?
+            </button>
+          </div>
           <div class="relative">
-            <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••"
+            <input id="login-password" type="password" autocomplete="current-password" minlength="6" required placeholder="Mínimo 6 caracteres"
               class="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
             <button type="button" data-toggle-pass="login-password" class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200" title="Mostrar contraseña">
               <i data-lucide="eye" class="w-4 h-4"></i>
@@ -145,14 +168,15 @@
           </div>
         </div>
         <p id="auth-error" class="hidden text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl px-3 py-2"></p>
-        <button type="submit" id="auth-submit-btn" class="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white text-sm font-semibold shadow-md shadow-brand-600/25 transition-all">
+        <p id="auth-success" class="hidden text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 rounded-xl px-3 py-2"></p>
+        <button type="submit" id="auth-submit-btn" class="w-full py-3 rounded-xl bg-brand-600 hover:bg-brand-700 active:scale-[0.99] text-white text-sm font-semibold shadow-md shadow-brand-600/25 transition-all disabled:opacity-60 disabled:cursor-not-allowed">
           Entrar
         </button>
       </form>
 
-      <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-        <span id="auth-mode-badge">Modo local (SHA-256) · Listo para nube</span>
-        <button type="button" id="auth-toggle-theme" class="font-semibold text-brand-600 dark:text-brand-400 hover:underline">
+      <div class="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] text-slate-400">
+        <span id="auth-mode-badge" class="truncate">Conectando con Firebase Auth...</span>
+        <button type="button" id="auth-toggle-theme" class="font-semibold text-brand-600 dark:text-brand-400 hover:underline shrink-0">
           Cambiar tema
         </button>
       </div>
@@ -162,15 +186,19 @@
   <!-- TOP NAVIGATION BAR -->
   <header class="fixed top-0 inset-x-0 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur border-b border-slate-200/80 dark:border-slate-800 z-40">
     <div class="max-w-5xl mx-auto h-full px-4 flex items-center justify-between">
-      <!-- Left: Menu + Logo -->
-      <div class="flex items-center gap-3">
-        <button id="btn-menu" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" title="Menú">
+      <!-- Left: Menu + Logo + Estado de sincronización -->
+      <div class="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <button id="btn-menu" class="p-2 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors shrink-0" title="Menú">
           <i data-lucide="menu" class="w-5 h-5 text-slate-700 dark:text-slate-200"></i>
         </button>
-        <div class="flex items-center gap-2">
-          <span class="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-lg sm:text-xl font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">
             Finanzas <span class="text-brand-600">JJ</span>
           </span>
+          <button type="button" id="btn-sync-status" class="hidden items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-[10px] font-bold text-slate-600 dark:text-slate-300 hover:border-brand-400 transition-colors shrink-0" title="Estado de sincronización en la nube">
+            <span id="sync-dot" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+            <span id="sync-label" class="hidden sm:inline whitespace-nowrap">Sincronizando...</span>
+          </button>
         </div>
       </div>
 
@@ -752,7 +780,7 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 5: APRENDE ==================== -->
+    <!-- ==================== TAB 6: APRENDE ==================== -->
     <section id="tab-learn" class="hidden space-y-4">
       <div class="bg-gradient-to-br from-brand-600 to-indigo-700 text-white rounded-2xl p-5 shadow-md">
         <span class="inline-block text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded-full bg-white/20 mb-2">
@@ -1450,6 +1478,10 @@
             <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-600 dark:text-emerald-400"></i>
             <span>Histórico Mensual y Excel</span>
           </button>
+          <button id="menu-backup" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors">
+            <i data-lucide="database-backup" class="w-4 h-4 text-indigo-500"></i>
+            <span>Respaldo y Migración JSON</span>
+          </button>
           <button id="menu-freedom" class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors">
             <i data-lucide="target" class="w-4 h-4 text-brand-600 dark:text-brand-400"></i>
             <span>Libertad Financiera</span>
@@ -1645,21 +1677,17 @@
           </div>
         </div>
 
-        <!-- Tabla de Histórico Mensual -->
-        <div class="space-y-2">
-          <div class="flex items-center justify-between px-1">
-            <h4 class="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Cortes Registrados por Mes</h4>
-            <span class="text-[11px] text-slate-400">Toca un mes para ver su desglose</span>
-          </div>
-          <div class="overflow-x-auto rounded-2xl border border-slate-200/80 dark:border-slate-800">
-            <table class="w-full text-left border-collapse text-xs min-w-[640px]">
+        <!-- Tabla de Cortes Mensuales -->
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 shadow-xs overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
               <thead>
-                <tr class="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200/80 dark:border-slate-800">
+                <tr class="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-200/70 dark:border-slate-800">
                   <th class="py-2.5 px-3">Mes</th>
                   <th class="py-2.5 px-3 text-right">Cuentas</th>
                   <th class="py-2.5 px-3 text-right">Inversiones</th>
                   <th class="py-2.5 px-3 text-right">Tarjetas</th>
-                  <th class="py-2.5 px-3 text-right">Patrimonio</th>
+                  <th class="py-2.5 px-3 text-right">Patrimonio Neto</th>
                   <th class="py-2.5 px-3 text-right">Variación</th>
                   <th class="py-2.5 px-3 text-right">Acciones</th>
                 </tr>
@@ -1669,83 +1697,176 @@
           </div>
         </div>
 
-        <!-- Panel de Desglose Detallado del Mes Seleccionado -->
-        <div id="hist-detail-panel" class="bg-slate-50/70 dark:bg-slate-800/40 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3"></div>
+        <!-- Panel de Desglose por Mes -->
+        <div id="hist-detail-panel" class="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200/80 dark:border-slate-700/80 space-y-3"></div>
       </div>
     </div>
   </div>
 
   <!-- ==================== MODAL: REGISTRAR / EDITAR MES HISTÓRICO ==================== -->
   <div id="history-entry-modal-overlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[60] hidden flex items-center justify-center p-4">
-    <div class="modal-fade bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[90vh]">
+    <div class="modal-fade bg-white dark:bg-slate-900 w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
       <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-        <div>
-          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Histórico Mensual</div>
-          <h3 id="hist-entry-title" class="text-base font-bold text-slate-900 dark:text-white">Registrar Mes Histórico</h3>
-        </div>
+        <h3 id="hist-entry-title" class="text-base font-bold text-slate-900 dark:text-white">Registrar Mes Histórico</h3>
         <button type="button" id="btn-close-hist-entry" class="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
       </div>
-      <form id="hist-entry-form" class="p-6 overflow-y-auto space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-          <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Mes y Año</label>
-            <input id="hist-entry-month" type="month" required
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
-          </div>
-
+      <form id="hist-entry-form" class="p-6 overflow-y-auto space-y-3.5">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Mes</label>
+          <input id="hist-entry-month" type="month" required
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600 disabled:opacity-60" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Cuentas — Total ($ MXN)</label>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Cuentas Total ($ MXN)</label>
             <input id="hist-entry-acc-total" type="number" min="0" step="0.01" required placeholder="0.00"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Cuentas — Tasa Prom. (%)</label>
-            <input id="hist-entry-acc-rate" type="number" min="0" step="0.01" placeholder="Opcional"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Tasa Prom. (%) (Opc.)</label>
+            <input id="hist-entry-acc-rate" type="number" min="0" step="0.01" placeholder="Ej. 9.50"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
-
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Inversiones — Invertido ($)</label>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Inv. Invertido ($)</label>
             <input id="hist-entry-inv-invested" type="number" min="0" step="0.01" placeholder="Opcional"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Inversiones — Valor Actual ($)</label>
-            <input id="hist-entry-inv-current" type="number" min="0" step="0.01" required placeholder="0.00"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
-          </div>
-
-          <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Tarjetas — Deuda Total ($)</label>
-            <input id="hist-entry-debt-total" type="number" min="0" step="0.01" required placeholder="0.00"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Inv. Valor Actual ($)</label>
+            <input id="hist-entry-inv-current" type="number" min="0" step="0.01" placeholder="0.00"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Tarjetas — Límite Total ($)</label>
-            <input id="hist-entry-debt-limit" type="number" min="0" step="0.01" placeholder="Opcional"
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Deuda Tarjetas ($)</label>
+            <input id="hist-entry-debt-total" type="number" min="0" step="0.01" placeholder="0.00"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
-
-          <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">Notas del mes (Opcional)</label>
-            <input id="hist-entry-notes" type="text" placeholder="Ej. Cierre con aguinaldo, liquidé tarjeta Nu..."
-              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Línea Total ($ Opc.)</label>
+            <input id="hist-entry-debt-limit" type="number" min="0" step="0.01" placeholder="0.00"
+              class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
           </div>
         </div>
-        <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-          Usa este formulario para cargar los saldos de meses anteriores o ajustar los totales de un mes cerrado. El desglose por cuenta/tarjeta se conserva al editar un mes ya capturado.
-        </p>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notas (Opcional)</label>
+          <input id="hist-entry-notes" type="text" placeholder="Ej. Cierre antes de pago anual"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/40 focus:border-brand-600" />
+        </div>
         <div class="grid grid-cols-2 gap-2.5 pt-2">
-          <button type="button" id="btn-cancel-hist-entry" class="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800">
+          <button type="button" id="btn-cancel-hist-entry" class="py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors">
             Cancelar
           </button>
-          <button type="submit" class="py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-sm">
+          <button type="submit" class="py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold shadow-sm transition-colors">
             Guardar mes
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: RESPALDO, IMPORTACIÓN Y MIGRACIÓN JSON ==================== -->
+  <div id="backup-modal-overlay" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden flex items-center justify-center p-3 sm:p-4">
+    <div class="modal-fade bg-white dark:bg-slate-900 w-full max-w-lg rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-2xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <i data-lucide="database-backup" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-base font-bold text-slate-900 dark:text-white truncate">Respaldo y Migración JSON</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 truncate">Sincronización real entre computadoras con Firebase Auth</p>
+          </div>
+        </div>
+        <button type="button" id="btn-close-backup" class="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 shrink-0">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-5 sm:p-6 overflow-y-auto space-y-4">
+        <!-- Estado de la cuenta en la nube -->
+        <div class="p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 space-y-2.5 text-xs">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Cuenta en la nube</span>
+            <span id="backup-sync-badge" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300">Verificando...</span>
+          </div>
+          <div class="space-y-1">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-500 dark:text-slate-400 shrink-0">Usuario / cuenta:</span>
+              <span id="backup-account-email" class="font-bold text-slate-900 dark:text-white truncate">—</span>
+            </div>
+            <div class="space-y-0.5">
+              <span class="text-slate-500 dark:text-slate-400">UID completo:</span>
+              <div id="backup-account-uid" class="font-mono text-[10px] break-all px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300">—</div>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-slate-500 dark:text-slate-400">Última sincronización:</span>
+              <span id="backup-last-sync" class="font-semibold text-slate-700 dark:text-slate-200">—</span>
+            </div>
+          </div>
+          <p id="backup-cloud-error" class="hidden text-[11px] font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 rounded-xl px-3 py-2"></p>
+          <button type="button" id="btn-force-cloud-sync" class="w-full py-2 px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            Sincronizar ahora con Firestore
+          </button>
+        </div>
+
+        <!-- Sección: Exportar respaldo actual -->
+        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-2.5">
+          <div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Exportar respaldo actual</div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Descarga un archivo `.json` con todas tus cuentas, inversiones, tarjetas, histórico mensual, récords y preferencias.</p>
+          </div>
+          <button type="button" id="btn-export-json" class="w-full py-2.5 px-4 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors">
+            <i data-lucide="download" class="w-4 h-4"></i>
+            Descargar respaldo JSON
+          </button>
+        </div>
+
+        <!-- Sección: Importar desde JSON -->
+        <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 space-y-3">
+          <div>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Importar / restaurar desde archivo JSON</div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Reemplaza los datos de tu cuenta actual y los sube inmediatamente a Firestore.</p>
+          </div>
+          <input id="input-import-json" type="file" accept=".json,application/json" class="hidden" />
+          <button type="button" id="btn-import-json-trigger" class="w-full py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-2 transition-colors">
+            <i data-lucide="upload" class="w-4 h-4"></i>
+            Seleccionar archivo .json
+          </button>
+          <div id="import-preview-box" class="hidden p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-500/10 border border-indigo-200/80 dark:border-indigo-500/30 space-y-2.5 text-xs">
+            <div class="font-bold text-indigo-800 dark:text-indigo-200" id="import-preview-title">Archivo listo para importar</div>
+            <div id="import-preview-summary" class="text-[11px] text-slate-600 dark:text-slate-300"></div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" id="btn-cancel-import-json" class="py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs font-semibold">Cancelar</button>
+              <button type="button" id="btn-confirm-import-json" class="py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Reemplazar y subir</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sección: Migración de datos locales antiguos (localStorage) -->
+        <div id="backup-legacy-section" class="hidden p-4 rounded-2xl border border-amber-200 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/10 space-y-3">
+          <div>
+            <div class="text-xs font-bold text-amber-800 dark:text-amber-200">Migrar portafolios locales anteriores</div>
+            <p class="text-[11px] text-amber-700/90 dark:text-amber-300/90 mt-0.5">Se encontraron datos guardados en el navegador con el sistema anterior. Puedes exportarlos o migrarlos a esta cuenta en la nube.</p>
+          </div>
+          <div id="backup-legacy-list" class="space-y-2"></div>
+          <div class="pt-2 border-t border-amber-200/70 dark:border-amber-500/20">
+            <button type="button" id="btn-cleanup-legacy-req" class="text-[11px] font-semibold text-amber-800 dark:text-amber-300 hover:underline">
+              Eliminar datos locales antiguos de este navegador
+            </button>
+            <div id="legacy-cleanup-confirm" class="hidden mt-2 space-y-2">
+              <p class="text-[11px] font-semibold text-rose-600 dark:text-rose-400">¿Ya verificaste que tus datos están en la nube o respaldados en JSON?</p>
+              <div class="grid grid-cols-2 gap-2">
+                <button type="button" id="btn-cleanup-legacy-cancel" class="py-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-semibold">Cancelar</button>
+                <button type="button" id="btn-cleanup-legacy-confirm" class="py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold">Sí, limpiar</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1763,30 +1884,32 @@
       </div>
       <div class="p-6 space-y-4">
         <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-          Gestiona los datos almacenados localmente en este dispositivo. Las acciones de borrado no se pueden deshacer.
+          Gestiona tu cuenta autenticada en Firebase y los datos de tu portafolio en la nube. Las acciones de borrado no se pueden deshacer.
         </p>
 
-        <!-- Zona: Gestión de Usuarios -->
+        <!-- Zona: Cuenta Firebase Auth -->
         <div class="p-4 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
           <div class="flex items-center justify-between">
-            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Gestión de Usuarios</div>
-            <span id="admin-users-count" class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">0 usuarios</span>
+            <div class="text-xs font-bold text-slate-800 dark:text-slate-100">Cuenta Firebase Authentication</div>
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300">Activa</span>
           </div>
-
-          <form id="admin-create-user-form" class="space-y-2">
-            <div class="grid grid-cols-2 gap-2">
-              <input id="admin-user-name" type="text" required placeholder="Usuario (ej. ana)"
-                class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
-              <input id="admin-user-pass" type="password" required minlength="4" placeholder="Contraseña (mín. 4)"
-                class="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/40" />
-            </div>
-            <button type="submit" class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
-              <i data-lucide="user-plus" class="w-4 h-4"></i>
-              Crear Usuario
+          <div class="space-y-1 text-xs">
+            <div class="text-slate-500 dark:text-slate-400">Usuario / cuenta: <strong id="admin-auth-email" class="text-slate-800 dark:text-slate-100 break-all">—</strong></div>
+            <div class="text-slate-500 dark:text-slate-400">UID: <span id="admin-auth-uid" class="font-mono text-[10px] break-all text-slate-700 dark:text-slate-200">—</span></div>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            Para administrar o eliminar otros usuarios, hazlo directamente desde <strong>Firebase Console → Authentication</strong>.
+          </p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button type="button" id="btn-admin-send-reset" class="py-2 px-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+              <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+              Restablecer clave
             </button>
-          </form>
-
-          <div id="admin-users-list" class="space-y-2 max-h-40 overflow-y-auto pt-1"></div>
+            <button type="button" id="btn-admin-open-backup" class="py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-700 dark:hover:bg-slate-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors">
+              <i data-lucide="database-backup" class="w-3.5 h-3.5"></i>
+              Respaldo JSON
+            </button>
+          </div>
         </div>
 
         <!-- Zona: Histórico y Récord Máximo -->
@@ -1827,7 +1950,10 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import {
       getAuth,
-      signInAnonymously,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
+      sendPasswordResetEmail,
+      signOut,
       signInWithCustomToken,
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -1858,12 +1984,156 @@
     let firebaseUser = null;
     let cloudEnabled = false;
     let unsubscribePortfolio = null;
+    let activeHydratedUid = null;
+    let isCloudHydrated = false;
+    let isApplyingRemoteSnapshot = false;
+    let hasUnsavedChanges = false;
+    let saveDebounceTimer = null;
+    let syncStatusState = 'idle'; // 'idle' | 'syncing' | 'synced' | 'error'
+    let lastSyncedAt = '';
+    let lastCloudError = '';
+    let pendingAuthToast = '';
+
+    // Opción 2: convierte un nombre de usuario simple en un correo interno fijo para Firebase Auth
+    const INTERNAL_EMAIL_DOMAIN = 'users.finanzasjj.app';
+
+    function isSyntheticEmail(email) {
+      return String(email || '').trim().toLowerCase().endsWith(`@${INTERNAL_EMAIL_DOMAIN}`);
+    }
+
+    function getDisplayIdentity(user) {
+      if (!user) return '';
+      const email = String(user.email || '').trim().toLowerCase();
+      if (!email) return user.uid || '';
+      const suffix = `@${INTERNAL_EMAIL_DOMAIN}`;
+      return email.endsWith(suffix) ? email.slice(0, -suffix.length) : email;
+    }
+
+    function normalizeIdentifierToEmail(rawInput) {
+      const clean = String(rawInput || '').trim().toLowerCase();
+      if (!clean) return { error: 'Ingresa tu usuario o correo electrónico.' };
+
+      if (clean.includes('@')) {
+        const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean);
+        if (!emailOk) return { error: 'El correo electrónico no tiene un formato válido.' };
+        const synthetic = isSyntheticEmail(clean);
+        return {
+          email: clean,
+          display: synthetic ? clean.slice(0, -(INTERNAL_EMAIL_DOMAIN.length + 1)) : clean,
+          isSynthetic: synthetic
+        };
+      }
+
+      const userOk = /^[a-z0-9._-]{2,40}$/.test(clean) && !clean.startsWith('.') && !clean.endsWith('.') && !clean.includes('..');
+      if (!userOk) {
+        return { error: 'Usa entre 2 y 40 caracteres (solo letras, números, ".", "_" o "-") sin puntos al inicio o final.' };
+      }
+
+      return {
+        email: `${clean}@${INTERNAL_EMAIL_DOMAIN}`,
+        display: clean,
+        isSynthetic: true
+      };
+    }
+
+    function formatFirebaseError(err) {
+      const code = String(err?.code || '');
+      const map = {
+        'auth/invalid-email': 'El usuario o correo no tiene un formato válido.',
+        'auth/user-disabled': 'Esta cuenta está deshabilitada.',
+        'auth/user-not-found': 'Usuario o contraseña incorrectos.',
+        'auth/wrong-password': 'Usuario o contraseña incorrectos.',
+        'auth/invalid-credential': 'Usuario o contraseña incorrectos.',
+        'auth/email-already-in-use': 'Ese usuario o correo ya está registrado. Cambia a "Iniciar Sesión".',
+        'auth/weak-password': 'La contraseña debe tener al menos 6 caracteres.',
+        'auth/too-many-requests': 'Demasiados intentos. Espera unos minutos e intenta de nuevo.',
+        'auth/network-request-failed': 'Error de red al conectar con Firebase. Revisa tu conexión.',
+        'auth/unauthorized-domain': 'Dominio no autorizado. Agrega este dominio en Firebase Console > Authentication > Settings > Authorized domains.',
+        'auth/operation-not-allowed': 'El método Correo/Contraseña no está habilitado en Firebase Console > Authentication > Sign-in method.',
+        'permission-denied': 'Firestore rechazó el acceso (permission-denied). Actualiza las reglas para artifacts/{appId}/users/{userId}.',
+        'unavailable': 'Firestore no está disponible temporalmente. Revisa tu conexión.'
+      };
+      return map[code] || (err?.message ? `${code ? code + ': ' : ''}${err.message}` : 'Error desconocido al conectar con Firebase.');
+    }
+
+    function setSyncStatus(state, customLabel = '') {
+      syncStatusState = state;
+      const btn = document.getElementById('btn-sync-status');
+      const dot = document.getElementById('sync-dot');
+      const label = document.getElementById('sync-label');
+      const badge = document.getElementById('backup-sync-badge');
+      const errEl = document.getElementById('backup-cloud-error');
+      const lastEl = document.getElementById('backup-last-sync');
+
+      if (btn) {
+        const show = !!firebaseUser;
+        btn.classList.toggle('hidden', !show);
+        btn.classList.toggle('inline-flex', show);
+      }
+
+      const map = {
+        idle: { dot: 'bg-slate-400', text: customLabel || 'En espera', badgeCls: 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300' },
+        syncing: { dot: 'bg-amber-400 animate-pulse', text: customLabel || 'Sincronizando...', badgeCls: 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200' },
+        synced: { dot: 'bg-emerald-500', text: customLabel || 'Sincronizado', badgeCls: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' },
+        error: { dot: 'bg-rose-500', text: customLabel || 'Error de nube', badgeCls: 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300' }
+      };
+      const cfg = map[state] || map.idle;
+      if (dot) dot.className = `w-2 h-2 rounded-full shrink-0 ${cfg.dot}`;
+      if (label) label.textContent = cfg.text;
+      if (badge) {
+        badge.textContent = cfg.text;
+        badge.className = `px-2 py-0.5 rounded-full text-[10px] font-bold ${cfg.badgeCls}`;
+      }
+      if (errEl) {
+        if (state === 'error' && lastCloudError) {
+          errEl.textContent = lastCloudError;
+          errEl.classList.remove('hidden');
+        } else {
+          errEl.textContent = '';
+          errEl.classList.add('hidden');
+        }
+      }
+      if (lastEl) lastEl.textContent = lastSyncedAt || '—';
+    }
+
+    function getSyncablePrefs() {
+      return {
+        dark: !!prefs.dark,
+        hidden: !!prefs.hidden,
+        showLabels: !!prefs.showLabels,
+        showFreedom: !!prefs.showFreedom,
+        showMaturities: !!prefs.showMaturities,
+        monthlyExpense: Number(prefs.monthlyExpense) || 5000,
+        includeAccounts: !!prefs.includeAccounts,
+        includeInvestments: !!prefs.includeInvestments,
+        histIncludeAccounts: !!prefs.histIncludeAccounts,
+        histIncludeInvestments: !!prefs.histIncludeInvestments,
+        histIncludeDebts: !!prefs.histIncludeDebts,
+        debtAlertDays: Number(prefs.debtAlertDays) || 5,
+        finnhubApiKey: String(prefs.finnhubApiKey || ''),
+        fxUsdMxn: Number(prefs.fxUsdMxn) || 0,
+        fxEurMxn: Number(prefs.fxEurMxn) || 0,
+        lastPriceUpdate: String(prefs.lastPriceUpdate || '')
+      };
+    }
+
+    function mergeSyncedPrefs(remotePrefs) {
+      if (!remotePrefs || typeof remotePrefs !== 'object') return;
+      const keys = Object.keys(getSyncablePrefs());
+      keys.forEach(k => {
+        if (Object.prototype.hasOwnProperty.call(remotePrefs, k)) {
+          prefs[k] = remotePrefs[k];
+        }
+      });
+    }
 
     async function initFirebaseCloud() {
+      const badge = document.getElementById('auth-mode-badge');
       try {
         const cfg = FIREBASE_CONFIG_OVERRIDE || (rawFirebaseConfig ? JSON.parse(rawFirebaseConfig) : null);
         if (!cfg || !cfg.apiKey || !cfg.projectId) {
           cloudEnabled = false;
+          if (badge) badge.textContent = 'Error: falta configuración Firebase';
           return;
         }
         firebaseApp = initializeApp(cfg);
@@ -1871,117 +2141,218 @@
         db = getFirestore(firebaseApp);
         cloudEnabled = true;
 
-        const badge = document.getElementById('auth-mode-badge');
-        if (badge) badge.textContent = 'Nube activa · Sincronización en tiempo real';
+        if (badge) badge.textContent = 'Usuario en nube · Firebase Auth + Firestore';
 
+        onAuthStateChanged(auth, async (user) => {
+          await handleAuthStateChanged(user);
+        });
+
+        // Solo usar custom token si el entorno lo provee explícitamente
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
           await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
         }
-
-        onAuthStateChanged(auth, (user) => {
-          firebaseUser = user || null;
-          if (firebaseUser && currentUser) {
-            subscribeUserCloudData(currentUser);
-          }
-        });
       } catch (err) {
         cloudEnabled = false;
+        const msg = formatFirebaseError(err);
+        if (badge) badge.textContent = 'Error al iniciar Firebase';
+        showAuthError(msg);
       }
     }
 
-    function getUserPortfolioDocRef(username) {
-      if (!cloudEnabled || !db || !firebaseUser) return null;
-      const safeUid = `${firebaseUser.uid}_${encodeURIComponent((username || 'guest').toLowerCase())}`;
-      return doc(db, 'artifacts', appId, 'users', safeUid, 'portfolio', 'state');
+    async function handleAuthStateChanged(user) {
+      if (!user) {
+        if (unsubscribePortfolio) {
+          unsubscribePortfolio();
+          unsubscribePortfolio = null;
+        }
+        clearTimeout(saveDebounceTimer);
+        saveDebounceTimer = null;
+        firebaseUser = null;
+        currentUser = null;
+        activeHydratedUid = null;
+        isCloudHydrated = false;
+        hasUnsavedChanges = false;
+        lastCloudError = '';
+        lastSyncedAt = '';
+        resetInMemoryState();
+        setSyncStatus('idle');
+        updateAuthUI();
+        refreshLegacyAuthBanner();
+        return;
+      }
+
+      firebaseUser = user;
+      currentUser = getDisplayIdentity(user);
+      updateAuthUI();
+
+      // Evita rehidratar dos veces cuando Firebase refresca el token del mismo UID
+      if (activeHydratedUid === user.uid && isCloudHydrated) {
+        return;
+      }
+
+      activeHydratedUid = user.uid;
+      isCloudHydrated = false;
+      setSyncStatus('syncing', 'Cargando datos...');
+
+      const ok = await hydrateUserCloudData(user.uid);
+      if (ok && firebaseUser && firebaseUser.uid === user.uid) {
+        subscribeUserCloudData(user.uid);
+        switchTab(currentTab || 'dashboard');
+        if (pendingAuthToast) {
+          showToast(pendingAuthToast);
+          pendingAuthToast = '';
+        }
+      }
     }
 
-    async function syncSaveToCloud() {
-      if (!cloudEnabled || !currentUser || !firebaseUser) return;
-      const ref = getUserPortfolioDocRef(currentUser);
-      if (!ref) return;
+    function getUserPortfolioDocRef(uid) {
+      if (!cloudEnabled || !db || !uid) return null;
+      return doc(db, 'artifacts', appId, 'users', uid, 'portfolio', 'state');
+    }
+
+    function syncSaveToCloud(immediate = false) {
+      if (!cloudEnabled || !firebaseUser || !isCloudHydrated || isApplyingRemoteSnapshot) return Promise.resolve(false);
+      hasUnsavedChanges = true;
+      if (saveDebounceTimer) {
+        clearTimeout(saveDebounceTimer);
+        saveDebounceTimer = null;
+      }
+      if (immediate) return performCloudSave();
+      setSyncStatus('syncing', 'Guardando...');
+      return new Promise((resolve) => {
+        saveDebounceTimer = setTimeout(async () => {
+          saveDebounceTimer = null;
+          resolve(await performCloudSave());
+        }, 450);
+      });
+    }
+
+    async function performCloudSave() {
+      if (!cloudEnabled || !db || !firebaseUser || !isCloudHydrated || isApplyingRemoteSnapshot) return false;
+      const ref = getUserPortfolioDocRef(firebaseUser.uid);
+      if (!ref) return false;
+      setSyncStatus('syncing', 'Guardando...');
       try {
         await setDoc(ref, {
-          owner: currentUser,
+          ownerUsername: currentUser || '',
+          ownerEmail: firebaseUser.email || '',
+          ownerUid: firebaseUser.uid,
           accounts,
           investments,
           debts,
-          records,
           history,
+          records,
+          prefs: getSyncablePrefs(),
           updatedAt: new Date().toISOString()
         }, { merge: true });
+        hasUnsavedChanges = false;
+        lastCloudError = '';
+        lastSyncedAt = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+        setSyncStatus('synced');
+        return true;
       } catch (err) {
-        // Mantiene respaldo local sin interrumpir la interfaz
+        hasUnsavedChanges = true;
+        lastCloudError = formatFirebaseError(err);
+        setSyncStatus('error', 'Error al guardar');
+        showToast(`Error al sincronizar: ${lastCloudError}`, 'error');
+        return false;
       }
     }
 
-    function subscribeUserCloudData(username) {
+    function subscribeUserCloudData(uid) {
       if (unsubscribePortfolio) {
         unsubscribePortfolio();
         unsubscribePortfolio = null;
       }
-      const ref = getUserPortfolioDocRef(username);
+      const ref = getUserPortfolioDocRef(uid);
       if (!ref) return;
 
       unsubscribePortfolio = onSnapshot(
         ref,
         (snap) => {
-          if (!snap.exists()) return;
+          if (!snap.exists() || snap.metadata.hasPendingWrites) return;
           const data = snap.data() || {};
-          if (Array.isArray(data.accounts)) accounts = data.accounts;
-          if (Array.isArray(data.investments)) investments = data.investments;
-          if (Array.isArray(data.debts)) debts = data.debts;
-          if (Array.isArray(data.history)) history = data.history;
-          if (data.records && typeof data.records === 'object') {
-            records = { ...records, ...data.records };
-          }
+          isApplyingRemoteSnapshot = true;
           try {
-            localStorage.setItem(userKey(STORAGE_KEY, username), JSON.stringify(accounts));
-            localStorage.setItem(userKey(INVESTMENTS_KEY, username), JSON.stringify(investments));
-            localStorage.setItem(userKey(DEBTS_KEY, username), JSON.stringify(debts));
-            localStorage.setItem(userKey(HISTORY_KEY, username), JSON.stringify(history));
-            localStorage.setItem(userKey(RECORDS_KEY, username), JSON.stringify(records));
-          } catch (e) {}
-          if (currentTab === 'dashboard') renderDashboard();
-          if (currentTab === 'accounts') renderAccounts();
-          if (currentTab === 'investments') renderInvestments();
-          if (currentTab === 'debts') renderDebts();
-          if (currentTab === 'alerts') renderAlerts();
-          if (!document.getElementById('history-modal-overlay')?.classList.contains('hidden')) {
-            renderMonthlyHistory();
+            applyPortfolioState(data);
+            lastCloudError = '';
+            lastSyncedAt = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+            setSyncStatus('synced');
+            refreshAllVisibleViews();
+          } finally {
+            isApplyingRemoteSnapshot = false;
           }
-          updateAlertBadge();
         },
-        () => {}
+        (err) => {
+          lastCloudError = formatFirebaseError(err);
+          setSyncStatus('error', 'Error de escucha');
+          showToast(`Conexión en tiempo real interrumpida: ${lastCloudError}`, 'error');
+        }
       );
     }
 
-    async function hydrateUserCloudData(username) {
-      const ref = getUserPortfolioDocRef(username);
-      if (!ref) return;
+    async function hydrateUserCloudData(uid) {
+      const ref = getUserPortfolioDocRef(uid);
+      if (!ref) return false;
       try {
         const snap = await getDoc(ref);
         if (snap.exists()) {
-          const data = snap.data() || {};
-          if (Array.isArray(data.accounts)) accounts = data.accounts;
-          if (Array.isArray(data.investments)) investments = data.investments;
-          if (Array.isArray(data.debts)) debts = data.debts;
-          if (Array.isArray(data.history)) history = data.history;
-          if (data.records && typeof data.records === 'object') {
-            records = { ...records, ...data.records };
-          }
+          isApplyingRemoteSnapshot = true;
           try {
-            localStorage.setItem(userKey(STORAGE_KEY, username), JSON.stringify(accounts));
-            localStorage.setItem(userKey(INVESTMENTS_KEY, username), JSON.stringify(investments));
-            localStorage.setItem(userKey(DEBTS_KEY, username), JSON.stringify(debts));
-            localStorage.setItem(userKey(HISTORY_KEY, username), JSON.stringify(history));
-            localStorage.setItem(userKey(RECORDS_KEY, username), JSON.stringify(records));
-          } catch (e) {}
-        } else {
-          await syncSaveToCloud();
+            applyPortfolioState(snap.data() || {});
+            upsertCurrentMonthSnapshot();
+          } finally {
+            isApplyingRemoteSnapshot = false;
+          }
+          isCloudHydrated = true;
+          hasUnsavedChanges = false;
+          lastCloudError = '';
+          lastSyncedAt = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+          setSyncStatus('synced');
+          refreshAllVisibleViews();
+          return true;
         }
-      } catch (e) {}
+
+        // Documento aún no existe en la nube para este UID
+        resetInMemoryState();
+        upsertCurrentMonthSnapshot();
+        isCloudHydrated = true;
+        refreshAllVisibleViews();
+
+        const legacy = detectLegacyLocalPortfolios();
+        if (legacy.length > 0) {
+          // No sobrescribe Firestore aún para darle prioridad a la migración del usuario
+          hasUnsavedChanges = false;
+          setSyncStatus('synced', 'Listo para migrar');
+          openBackupModal();
+        } else {
+          await performCloudSave();
+        }
+        return true;
+      } catch (err) {
+        // Mantiene isCloudHydrated = false para jamás sobrescribir datos reales si falló la lectura
+        isCloudHydrated = false;
+        lastCloudError = formatFirebaseError(err);
+        setSyncStatus('error', 'Error de nube');
+        showToast(`No se pudieron cargar tus datos de Firestore: ${lastCloudError}`, 'error');
+        return false;
+      }
+    }
+
+    async function retryCloudSync() {
+      if (!firebaseUser) return;
+      if (!isCloudHydrated) {
+        setSyncStatus('syncing', 'Reintentando...');
+        const ok = await hydrateUserCloudData(firebaseUser.uid);
+        if (ok) {
+          subscribeUserCloudData(firebaseUser.uid);
+          showToast('Conectado y sincronizado con Firestore');
+        }
+      } else {
+        const ok = await syncSaveToCloud(true);
+        if (ok) showToast('Portafolio sincronizado en la nube');
+      }
+      renderBackupModal();
     }
 
     // ==================== CATÁLOGOS Y CONSTANTES ====================
@@ -2035,8 +2406,7 @@
     const HISTORY_KEY = 'finanzas_jj_history_v1';
     const PREFS_KEY = 'finanzas_jj_prefs_v1';
     const RECORDS_KEY = 'finanzas_jj_records_v1';
-    const USERS_KEY = 'finanzas_jj_users_v1';
-    const SESSION_KEY = 'finanzas_jj_session_v1';
+    const LEGACY_USERS_KEY = 'finanzas_jj_users_v1';
 
     const DEFAULT_ACCOUNTS = [
       {
@@ -2161,7 +2531,8 @@
     let debtCalOnlyWithBalance = false;
 
     let pendingDeleteTarget = null;
-    let adminPendingDeleteUser = null;
+    let pendingImportPayload = null;
+    let pendingMigrateProfileKey = null;
 
     // ==================== UTILIDADES Y SEGURIDAD ====================
     function safeIcons() {
@@ -2179,38 +2550,122 @@
         .replace(/'/g, '&#39;');
     }
 
-    function userKey(base, username) {
-      const safe = encodeURIComponent((username || 'guest').toLowerCase());
-      return `${base}_${safe}`;
+    // Solo para detectar y migrar/respaldar datos heredados del sistema local anterior
+    function legacyUserKey(base, username) {
+      return `${base}_${encodeURIComponent((username || 'guest').toLowerCase())}`;
     }
 
-    async function hashPassword(password) {
-      if (window.crypto && window.crypto.subtle) {
-        const enc = new TextEncoder().encode(password);
-        const buf = await crypto.subtle.digest('SHA-256', enc);
-        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-      }
-      // Respaldo simple en entornos no seguros (file:// o http sin TLS)
-      let h = 2166136261;
-      for (let i = 0; i < password.length; i++) {
-        h ^= password.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-      }
-      return (h >>> 0).toString(16).padStart(8, '0');
-    }
-
-    function getUsers() {
+    function safeReadJson(key, fallback) {
       try {
-        return JSON.parse(localStorage.getItem(USERS_KEY) || '{}');
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
       } catch (e) {
-        return {};
+        return fallback;
       }
     }
 
-    function saveUsers(users) {
+    function detectLegacyLocalPortfolios() {
+      const profiles = [];
       try {
-        localStorage.setItem(USERS_KEY, JSON.stringify(users));
+        const legacyUsers = safeReadJson(LEGACY_USERS_KEY, {});
+        const suffixSet = new Set();
+        const labelMap = new Map();
+
+        if (legacyUsers && typeof legacyUsers === 'object') {
+          Object.keys(legacyUsers).forEach(u => {
+            const safe = encodeURIComponent(u.toLowerCase());
+            suffixSet.add(safe);
+            labelMap.set(safe, u);
+          });
+        }
+
+        const prefixes = [
+          STORAGE_KEY + '_',
+          INVESTMENTS_KEY + '_',
+          DEBTS_KEY + '_',
+          HISTORY_KEY + '_',
+          RECORDS_KEY + '_'
+        ];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i) || '';
+          for (const p of prefixes) {
+            if (k.startsWith(p)) {
+              const suffix = k.slice(p.length);
+              if (suffix) {
+                suffixSet.add(suffix);
+                if (!labelMap.has(suffix)) {
+                  try { labelMap.set(suffix, decodeURIComponent(suffix)); }
+                  catch (e) { labelMap.set(suffix, suffix); }
+                }
+              }
+            }
+          }
+        }
+
+        const sharedPrefs = safeReadJson(PREFS_KEY, null);
+
+        suffixSet.forEach(suffix => {
+          const label = labelMap.get(suffix) || suffix;
+          const acc = safeReadJson(legacyUserKey(STORAGE_KEY, label), null) || safeReadJson(`${STORAGE_KEY}_${suffix}`, []);
+          const inv = safeReadJson(legacyUserKey(INVESTMENTS_KEY, label), null) || safeReadJson(`${INVESTMENTS_KEY}_${suffix}`, []);
+          const dbt = safeReadJson(legacyUserKey(DEBTS_KEY, label), null) || safeReadJson(`${DEBTS_KEY}_${suffix}`, []);
+          const hst = safeReadJson(legacyUserKey(HISTORY_KEY, label), null) || safeReadJson(`${HISTORY_KEY}_${suffix}`, []);
+          const rec = safeReadJson(legacyUserKey(RECORDS_KEY, label), null) || safeReadJson(`${RECORDS_KEY}_${suffix}`, null);
+          const hasData = (Array.isArray(acc) && acc.length > 0)
+            || (Array.isArray(inv) && inv.length > 0)
+            || (Array.isArray(dbt) && dbt.length > 0)
+            || (Array.isArray(hst) && hst.length > 0);
+          if (hasData) {
+            profiles.push({
+              key: `user:${suffix}`,
+              label,
+              suffix,
+              accounts: Array.isArray(acc) ? acc : [],
+              investments: Array.isArray(inv) ? inv : [],
+              debts: Array.isArray(dbt) ? dbt : [],
+              history: Array.isArray(hst) ? hst : [],
+              records: rec && typeof rec === 'object' ? rec : null,
+              prefs: sharedPrefs && typeof sharedPrefs === 'object' ? sharedPrefs : null
+            });
+          }
+        });
+
+        // Respalda también llaves sin sufijo si existieran de una versión aún más vieja
+        const rootAcc = safeReadJson(STORAGE_KEY, []);
+        const rootInv = safeReadJson(INVESTMENTS_KEY, []);
+        const rootDbt = safeReadJson(DEBTS_KEY, []);
+        const rootHst = safeReadJson(HISTORY_KEY, []);
+        const rootRec = safeReadJson(RECORDS_KEY, null);
+        if ((Array.isArray(rootAcc) && rootAcc.length > 0) || (Array.isArray(rootInv) && rootInv.length > 0) || (Array.isArray(rootDbt) && rootDbt.length > 0)) {
+          profiles.push({
+            key: 'root',
+            label: 'Portafolio local general',
+            suffix: '',
+            accounts: Array.isArray(rootAcc) ? rootAcc : [],
+            investments: Array.isArray(rootInv) ? rootInv : [],
+            debts: Array.isArray(rootDbt) ? rootDbt : [],
+            history: Array.isArray(rootHst) ? rootHst : [],
+            records: rootRec && typeof rootRec === 'object' ? rootRec : null,
+            prefs: sharedPrefs && typeof sharedPrefs === 'object' ? sharedPrefs : null
+          });
+        }
       } catch (e) {}
+      return profiles;
+    }
+
+    function refreshLegacyAuthBanner() {
+      const banner = document.getElementById('auth-legacy-banner');
+      const countEl = document.getElementById('auth-legacy-count');
+      if (!banner || !countEl) return;
+      const legacy = detectLegacyLocalPortfolios();
+      if (legacy.length === 0) {
+        banner.classList.add('hidden');
+        return;
+      }
+      const names = legacy.map(p => p.label).join(', ');
+      countEl.textContent = `Encontramos ${legacy.length} portafolio(s) local(es) (${names}). Descarga tu respaldo JSON o crea/entra con tu usuario para migrarlos a la nube.`;
+      banner.classList.remove('hidden');
+      safeIcons();
     }
 
     function fmtMXN(val, showSign = false) {
@@ -2229,25 +2684,30 @@
       const iconEl = document.getElementById('toast-icon');
       if (!toast || !msgEl || !iconEl) return;
       msgEl.textContent = msg;
-      iconEl.innerHTML = type === 'error'
-        ? `<i data-lucide="alert-circle" class="w-4 h-4 text-rose-500"></i>`
-        : `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>`;
+      if (type === 'error') {
+        iconEl.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-rose-500"></i>`;
+      } else {
+        iconEl.innerHTML = `<i data-lucide="check-circle-2" class="w-4 h-4 text-emerald-500"></i>`;
+      }
       safeIcons();
       toast.classList.remove('hidden');
       toast.classList.add('toast-enter');
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toast.classList.add('hidden'), 2600);
+      toastTimer = setTimeout(() => {
+        toast.classList.add('hidden');
+      }, 2800);
     }
 
-    // ==================== AUTENTICACIÓN LOCAL ====================
+    // ==================== AUTENTICACIÓN (FIREBASE AUTH) ====================
     function updateAuthUI() {
       const screen = document.getElementById('auth-screen');
-      const isLoggedIn = !!currentUser;
+      const isLoggedIn = !!firebaseUser;
       if (screen) screen.classList.toggle('hidden', isLoggedIn);
       const label = document.getElementById('drawer-user-label');
       if (label) {
-        label.textContent = isLoggedIn ? `Usuario: ${currentUser} · MXN` : 'Portafolio Personal · MXN';
+        label.textContent = isLoggedIn ? `Usuario: ${getDisplayIdentity(firebaseUser)} · Nube` : 'Portafolio Personal · MXN';
       }
+      setSyncStatus(syncStatusState);
     }
 
     function setAuthMode(mode) {
@@ -2256,10 +2716,12 @@
       const regTab = document.getElementById('auth-tab-register');
       const submitBtn = document.getElementById('auth-submit-btn');
       const passInput = document.getElementById('login-password');
-      const errEl = document.getElementById('auth-error');
+      const forgotBtn = document.getElementById('btn-forgot-password');
 
-      errEl?.classList.add('hidden');
+      document.getElementById('auth-error')?.classList.add('hidden');
+      document.getElementById('auth-success')?.classList.add('hidden');
       passInput?.setAttribute('autocomplete', mode === 'login' ? 'current-password' : 'new-password');
+      forgotBtn?.classList.toggle('hidden', mode !== 'login');
       if (submitBtn) submitBtn.textContent = mode === 'login' ? 'Entrar' : 'Crear Cuenta y Entrar';
 
       const activeCls = 'py-2 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm transition-all';
@@ -2269,13 +2731,22 @@
     }
 
     function showAuthError(msg) {
+      document.getElementById('auth-success')?.classList.add('hidden');
       const errEl = document.getElementById('auth-error');
       if (!errEl) return;
       errEl.textContent = msg;
       errEl.classList.remove('hidden');
     }
 
-    // ==================== PERSISTENCIA Y FILTROS ====================
+    function showAuthSuccess(msg) {
+      document.getElementById('auth-error')?.classList.add('hidden');
+      const okEl = document.getElementById('auth-success');
+      if (!okEl) return;
+      okEl.textContent = msg;
+      okEl.classList.remove('hidden');
+    }
+
+    // ==================== PERSISTENCIA EN FIRESTORE Y FILTROS ====================
     function syncSourceCheckboxes() {
       const incAcc = !!prefs.includeAccounts;
       const incInv = !!prefs.includeInvestments;
@@ -2289,55 +2760,48 @@
       });
     }
 
-    function loadState() {
-      try {
-        const savedPrefs = localStorage.getItem(PREFS_KEY);
-        if (savedPrefs) prefs = { ...prefs, ...JSON.parse(savedPrefs) };
-      } catch (e) {}
+    function resetInMemoryState() {
+      accounts = DEFAULT_ACCOUNTS.map(a => ({ ...a }));
+      investments = [];
+      debts = DEFAULT_DEBTS.map(d => ({ ...d }));
+      history = [];
+      records = {
+        maxDaily: 0,
+        maxDailyDate: '',
+        maxMonthly: 0,
+        maxMonthlyDate: '',
+        sinceDate: new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' })
+      };
+      const alertDaysSelect = document.getElementById('select-debt-alert-days');
+      if (alertDaysSelect) alertDaysSelect.value = String(prefs.debtAlertDays || 5);
+      document.documentElement.classList.toggle('dark', !!prefs.dark);
+      syncSourceCheckboxes();
+      syncHistoryCheckboxes();
+      updateFxBarUI();
+      updatePrivacyUI();
+      updateThemeUI();
+      updateAlertBadge();
+    }
 
-      const accKey = currentUser ? userKey(STORAGE_KEY, currentUser) : STORAGE_KEY;
-      const invKey = currentUser ? userKey(INVESTMENTS_KEY, currentUser) : INVESTMENTS_KEY;
-      const debtKey = currentUser ? userKey(DEBTS_KEY, currentUser) : DEBTS_KEY;
-      const histKey = currentUser ? userKey(HISTORY_KEY, currentUser) : HISTORY_KEY;
-      const recKey = currentUser ? userKey(RECORDS_KEY, currentUser) : RECORDS_KEY;
-
-      try {
-        const savedAcc = localStorage.getItem(accKey);
-        accounts = savedAcc ? JSON.parse(savedAcc) : DEFAULT_ACCOUNTS.map(a => ({ ...a }));
-
-        const savedInv = localStorage.getItem(invKey);
-        investments = savedInv ? JSON.parse(savedInv) : [];
-
-        const savedDebts = localStorage.getItem(debtKey);
-        debts = savedDebts ? JSON.parse(savedDebts) : DEFAULT_DEBTS.map(d => ({ ...d }));
-
-        const savedHist = localStorage.getItem(histKey);
-        history = savedHist ? JSON.parse(savedHist) : [];
-        if (!Array.isArray(history)) history = [];
-
-        const savedRecs = localStorage.getItem(recKey);
-        records = savedRecs
-          ? { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '', ...JSON.parse(savedRecs) }
-          : { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '' };
-      } catch (e) {
-        accounts = DEFAULT_ACCOUNTS.map(a => ({ ...a }));
-        investments = [];
-        debts = DEFAULT_DEBTS.map(d => ({ ...d }));
-        history = [];
-        records = { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '' };
+    function applyPortfolioState(data) {
+      accounts = Array.isArray(data.accounts) ? data.accounts : [];
+      investments = Array.isArray(data.investments) ? data.investments : [];
+      debts = Array.isArray(data.debts) ? data.debts : [];
+      history = Array.isArray(data.history) ? data.history : [];
+      if (data.records && typeof data.records === 'object') {
+        records = { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '', ...data.records };
       }
-
       if (!records.sinceDate) {
         records.sinceDate = new Date().toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' });
       }
+      if (data.prefs) mergeSyncedPrefs(data.prefs);
+
       if (typeof prefs.includeAccounts !== 'boolean') prefs.includeAccounts = true;
       if (typeof prefs.includeInvestments !== 'boolean') prefs.includeInvestments = true;
       if (typeof prefs.histIncludeAccounts !== 'boolean') prefs.histIncludeAccounts = true;
       if (typeof prefs.histIncludeInvestments !== 'boolean') prefs.histIncludeInvestments = true;
       if (typeof prefs.histIncludeDebts !== 'boolean') prefs.histIncludeDebts = true;
       if (!Number(prefs.debtAlertDays) || Number(prefs.debtAlertDays) < 1) prefs.debtAlertDays = 5;
-
-      upsertCurrentMonthSnapshot();
 
       const alertDaysSelect = document.getElementById('select-debt-alert-days');
       if (alertDaysSelect) alertDaysSelect.value = String(prefs.debtAlertDays);
@@ -2348,22 +2812,30 @@
       updateFxBarUI();
       updatePrivacyUI();
       updateThemeUI();
-      updateAlertBadge();
     }
 
-    function saveState() {
+    function refreshAllVisibleViews() {
+      if (currentTab === 'dashboard') renderDashboard();
+      if (currentTab === 'accounts') renderAccounts();
+      if (currentTab === 'investments') renderInvestments();
+      if (currentTab === 'debts') renderDebts();
+      if (currentTab === 'alerts') renderAlerts();
+      if (!document.getElementById('records-modal-overlay')?.classList.contains('hidden')) {
+        renderRecordsModal();
+      }
+      if (!document.getElementById('history-modal-overlay')?.classList.contains('hidden')) {
+        renderMonthlyHistory();
+      }
+      if (!document.getElementById('backup-modal-overlay')?.classList.contains('hidden')) {
+        renderBackupModal();
+      }
+      updateAlertBadge();
+      safeIcons();
+    }
+
+    function saveState(immediate = false) {
       upsertCurrentMonthSnapshot();
-      try {
-        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-        if (currentUser) {
-          localStorage.setItem(userKey(STORAGE_KEY, currentUser), JSON.stringify(accounts));
-          localStorage.setItem(userKey(INVESTMENTS_KEY, currentUser), JSON.stringify(investments));
-          localStorage.setItem(userKey(DEBTS_KEY, currentUser), JSON.stringify(debts));
-          localStorage.setItem(userKey(HISTORY_KEY, currentUser), JSON.stringify(history));
-          localStorage.setItem(userKey(RECORDS_KEY, currentUser), JSON.stringify(records));
-          syncSaveToCloud();
-        }
-      } catch (e) {}
+      syncSaveToCloud(immediate);
     }
 
     // ==================== REFERENCIAS DE MODALES Y CONTROLES ====================
@@ -2466,11 +2938,8 @@
         records.maxMonthlyDate = todayStr;
         changed = true;
       }
-      if (changed && currentUser) {
-        try {
-          localStorage.setItem(userKey(RECORDS_KEY, currentUser), JSON.stringify(records));
-          syncSaveToCloud();
-        } catch (e) {}
+      if (changed && isCloudHydrated && !isApplyingRemoteSnapshot && firebaseUser) {
+        syncSaveToCloud(false);
       }
     }
 
@@ -4686,12 +5155,7 @@
       if (selectedHistoryMonth === month) {
         selectedHistoryMonth = history.length ? history[history.length - 1].month : null;
       }
-      try {
-        if (currentUser) {
-          localStorage.setItem(userKey(HISTORY_KEY, currentUser), JSON.stringify(history));
-          syncSaveToCloud();
-        }
-      } catch (e) {}
+      syncSaveToCloud(true);
       renderMonthlyHistory();
       showToast(`Corte ${formatMonthLabel(month)} eliminado`);
     }
@@ -5003,12 +5467,7 @@
       history.sort((a, b) => a.month.localeCompare(b.month));
       selectedHistoryMonth = month;
 
-      try {
-        if (currentUser) {
-          localStorage.setItem(userKey(HISTORY_KEY, currentUser), JSON.stringify(history));
-          syncSaveToCloud();
-        }
-      } catch (err) {}
+      syncSaveToCloud(true);
 
       closeHistoryEntryModal();
       renderMonthlyHistory();
@@ -5016,13 +5475,317 @@
     });
 
     ['hist-chk-accounts', 'hist-chk-investments', 'hist-chk-debts'].forEach(id => {
-      document.getElementById(id)?.addEventListener('change', () => {
-        prefs.histIncludeAccounts = !!document.getElementById('hist-chk-accounts')?.checked;
-        prefs.histIncludeInvestments = !!document.getElementById('hist-chk-investments')?.checked;
-        prefs.histIncludeDebts = !!document.getElementById('hist-chk-debts')?.checked;
+      document.getElementById(id)?.addEventListener('change', (e) => {
+        if (id === 'hist-chk-accounts') prefs.histIncludeAccounts = !!e.target.checked;
+        if (id === 'hist-chk-investments') prefs.histIncludeInvestments = !!e.target.checked;
+        if (id === 'hist-chk-debts') prefs.histIncludeDebts = !!e.target.checked;
         saveState();
         renderMonthlyHistory();
       });
+    });
+
+    // ==================== MENÚ LATERAL, RESPALDO JSON Y ADMINISTRADOR ====================
+    const drawerOverlay = document.getElementById('drawer-overlay');
+    const recordsOverlay = document.getElementById('records-modal-overlay');
+    const backupOverlay = document.getElementById('backup-modal-overlay');
+    const adminOverlay = document.getElementById('admin-modal-overlay');
+    const adminConfirmBox = document.getElementById('admin-confirm-box');
+    const btnAdminReset = document.getElementById('btn-admin-reset-records');
+
+    function downloadJsonFile(obj, filename) {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function buildBackupPayload(sourceLabel = '', customData = null) {
+      const data = customData || {
+        accounts,
+        investments,
+        debts,
+        history,
+        records,
+        prefs: getSyncablePrefs()
+      };
+      return {
+        app: 'Finanzas JJ',
+        schemaVersion: 2,
+        exportedAt: new Date().toISOString(),
+        sourceUsername: sourceLabel || currentUser || '',
+        sourceEmail: sourceLabel || firebaseUser?.email || '',
+        sourceUid: customData ? '' : (firebaseUser?.uid || ''),
+        data
+      };
+    }
+
+    function sanitizeImportedPortfolio(raw) {
+      const src = raw && typeof raw.data === 'object' && raw.data !== null ? raw.data : raw;
+      if (!src || typeof src !== 'object') {
+        throw new Error('El archivo JSON no tiene una estructura válida de Finanzas JJ.');
+      }
+      const hasAnySection =
+        Array.isArray(src.accounts) ||
+        Array.isArray(src.investments) ||
+        Array.isArray(src.debts) ||
+        Array.isArray(src.history);
+      if (!hasAnySection) {
+        throw new Error('El archivo no contiene cuentas, inversiones, tarjetas ni histórico.');
+      }
+      return {
+        accounts: Array.isArray(src.accounts) ? src.accounts : [],
+        investments: Array.isArray(src.investments) ? src.investments : [],
+        debts: Array.isArray(src.debts) ? src.debts : [],
+        history: Array.isArray(src.history) ? src.history : [],
+        records: src.records && typeof src.records === 'object'
+          ? { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '', ...src.records }
+          : { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '' },
+        prefs: src.prefs && typeof src.prefs === 'object' ? src.prefs : null
+      };
+    }
+
+    function renderBackupModal() {
+      const emailEl = document.getElementById('backup-account-email');
+      const uidEl = document.getElementById('backup-account-uid');
+      if (emailEl) emailEl.textContent = getDisplayIdentity(firebaseUser) || 'Sin sesión';
+      if (uidEl) uidEl.textContent = firebaseUser?.uid || '—';
+      setSyncStatus(syncStatusState);
+
+      const legacySection = document.getElementById('backup-legacy-section');
+      const legacyList = document.getElementById('backup-legacy-list');
+      const legacy = detectLegacyLocalPortfolios();
+
+      if (!legacySection || !legacyList) return;
+      if (legacy.length === 0) {
+        legacySection.classList.add('hidden');
+        legacyList.innerHTML = '';
+        return;
+      }
+
+      legacySection.classList.remove('hidden');
+      legacyList.innerHTML = legacy.map(p => {
+        const enc = encodeURIComponent(p.key);
+        const isConfirming = pendingMigrateProfileKey === p.key;
+        return `
+          <div class="p-3 rounded-xl bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-500/30 space-y-2 text-xs">
+            <div class="min-w-0">
+              <div class="font-bold text-slate-900 dark:text-white truncate">${escapeHtmlCal(p.label)}</div>
+              <div class="text-[11px] text-slate-500 dark:text-slate-400">
+                ${p.accounts.length} cuentas · ${p.investments.length} inversiones · ${p.debts.length} tarjetas · ${p.history.length} meses hist.
+              </div>
+            </div>
+            ${isConfirming ? `
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-amber-800 dark:text-amber-300">¿Reemplazar tu portafolio en la nube con este perfil local?</p>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button type="button" onclick="window.cancelMigrateLegacyProfile()" class="py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-[11px] font-semibold">Cancelar</button>
+                  <button type="button" onclick="window.confirmMigrateLegacyProfile('${enc}')" class="py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold">Sí, migrar</button>
+                </div>
+              </div>
+            ` : `
+              <div class="grid grid-cols-2 gap-1.5">
+                <button type="button" onclick="window.exportLegacyProfile('${enc}')" class="py-1.5 px-2 rounded-lg border border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-semibold">
+                  Descargar .json
+                </button>
+                <button type="button" onclick="window.requestMigrateLegacyProfile('${enc}')" class="py-1.5 px-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold">
+                  Migrar a mi cuenta
+                </button>
+              </div>
+            `}
+          </div>
+        `;
+      }).join('');
+      safeIcons();
+    }
+
+    function openBackupModal() {
+      pendingImportPayload = null;
+      pendingMigrateProfileKey = null;
+      document.getElementById('import-preview-box')?.classList.add('hidden');
+      document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
+      renderBackupModal();
+      backupOverlay?.classList.remove('hidden');
+      safeIcons();
+    }
+
+    function closeBackupModal() {
+      backupOverlay?.classList.add('hidden');
+    }
+
+    function exportLegacyProfile(encodedKey) {
+      const key = decodeURIComponent(encodedKey);
+      const profile = detectLegacyLocalPortfolios().find(p => p.key === key);
+      if (!profile) {
+        showToast('No se encontró el perfil local', 'error');
+        return;
+      }
+      const todayIso = new Date().toISOString().split('T')[0];
+      const safeName = profile.label.replace(/[^a-zA-Z0-9_-]/g, '_');
+      downloadJsonFile(
+        buildBackupPayload(`local:${profile.label}`, {
+          accounts: profile.accounts,
+          investments: profile.investments,
+          debts: profile.debts,
+          history: profile.history,
+          records: profile.records || { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '' },
+          prefs: profile.prefs || getSyncablePrefs()
+        }),
+        `Finanzas_JJ_Respaldo_Local_${safeName}_${todayIso}.json`
+      );
+      showToast(`Respaldo JSON descargado (${profile.label})`);
+    }
+
+    function requestMigrateLegacyProfile(encodedKey) {
+      pendingMigrateProfileKey = decodeURIComponent(encodedKey);
+      renderBackupModal();
+    }
+
+    function cancelMigrateLegacyProfile() {
+      pendingMigrateProfileKey = null;
+      renderBackupModal();
+    }
+
+    async function confirmMigrateLegacyProfile(encodedKey) {
+      if (!isCloudHydrated) {
+        showToast('Corrige primero la conexión/reglas de Firestore antes de migrar.', 'error');
+        return;
+      }
+      const key = decodeURIComponent(encodedKey);
+      const profile = detectLegacyLocalPortfolios().find(p => p.key === key);
+      if (!profile) {
+        showToast('No se encontró el perfil local', 'error');
+        return;
+      }
+      applyPortfolioState({
+        accounts: profile.accounts,
+        investments: profile.investments,
+        debts: profile.debts,
+        history: profile.history,
+        records: profile.records,
+        prefs: profile.prefs
+      });
+      upsertCurrentMonthSnapshot();
+      pendingMigrateProfileKey = null;
+      const ok = await syncSaveToCloud(true);
+      refreshAllVisibleViews();
+      if (ok) showToast(`Perfil "${profile.label}" migrado a tu cuenta en la nube`);
+    }
+
+    document.getElementById('btn-menu')?.addEventListener('click', () => drawerOverlay?.classList.remove('hidden'));
+    document.getElementById('btn-close-drawer')?.addEventListener('click', () => drawerOverlay?.classList.add('hidden'));
+    drawerOverlay?.addEventListener('click', (e) => {
+      if (e.target === drawerOverlay) drawerOverlay.classList.add('hidden');
+    });
+
+    document.getElementById('btn-sync-status')?.addEventListener('click', () => {
+      if (syncStatusState === 'error') retryCloudSync();
+      else openBackupModal();
+    });
+    document.getElementById('menu-backup')?.addEventListener('click', () => {
+      drawerOverlay?.classList.add('hidden');
+      openBackupModal();
+    });
+    document.getElementById('btn-close-backup')?.addEventListener('click', closeBackupModal);
+    backupOverlay?.addEventListener('click', (e) => {
+      if (e.target === backupOverlay) closeBackupModal();
+    });
+    document.getElementById('btn-force-cloud-sync')?.addEventListener('click', retryCloudSync);
+
+    document.getElementById('btn-export-legacy-auth')?.addEventListener('click', () => {
+      const legacy = detectLegacyLocalPortfolios();
+      if (legacy.length === 0) return;
+      const todayIso = new Date().toISOString().split('T')[0];
+      legacy.forEach(profile => {
+        const safeName = profile.label.replace(/[^a-zA-Z0-9_-]/g, '_');
+        downloadJsonFile(
+          buildBackupPayload(`local:${profile.label}`, {
+            accounts: profile.accounts,
+            investments: profile.investments,
+            debts: profile.debts,
+            history: profile.history,
+            records: profile.records || { maxDaily: 0, maxDailyDate: '', maxMonthly: 0, maxMonthlyDate: '', sinceDate: '' },
+            prefs: profile.prefs || getSyncablePrefs()
+          }),
+          `Finanzas_JJ_Respaldo_Local_${safeName}_${todayIso}.json`
+        );
+      });
+      showToast(`${legacy.length} respaldo(s) local(es) exportado(s)`);
+    });
+
+    document.getElementById('btn-export-json')?.addEventListener('click', () => {
+      upsertCurrentMonthSnapshot();
+      const todayIso = new Date().toISOString().split('T')[0];
+      const safeName = (currentUser || 'JJ').replace(/[^a-zA-Z0-9_-]/g, '_');
+      downloadJsonFile(buildBackupPayload(), `Finanzas_JJ_Respaldo_${safeName}_${todayIso}.json`);
+      showToast('Respaldo JSON descargado');
+    });
+
+    const inputImportJson = document.getElementById('input-import-json');
+    document.getElementById('btn-import-json-trigger')?.addEventListener('click', () => inputImportJson?.click());
+    inputImportJson?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const clean = sanitizeImportedPortfolio(parsed);
+        pendingImportPayload = clean;
+        document.getElementById('import-preview-title').textContent = `Listo: ${file.name}`;
+        document.getElementById('import-preview-summary').textContent =
+          `${clean.accounts.length} cuentas · ${clean.investments.length} inversiones · ${clean.debts.length} tarjetas · ${clean.history.length} meses históricos.`;
+        document.getElementById('import-preview-box')?.classList.remove('hidden');
+      } catch (err) {
+        pendingImportPayload = null;
+        document.getElementById('import-preview-box')?.classList.add('hidden');
+        showToast(err?.message || 'El archivo JSON no es válido', 'error');
+      }
+    });
+
+    document.getElementById('btn-cancel-import-json')?.addEventListener('click', () => {
+      pendingImportPayload = null;
+      document.getElementById('import-preview-box')?.classList.add('hidden');
+    });
+
+    document.getElementById('btn-confirm-import-json')?.addEventListener('click', async () => {
+      if (!pendingImportPayload) return;
+      if (!isCloudHydrated) {
+        showToast('Corrige primero la conexión/reglas de Firestore antes de importar.', 'error');
+        return;
+      }
+      applyPortfolioState(pendingImportPayload);
+      upsertCurrentMonthSnapshot();
+      pendingImportPayload = null;
+      document.getElementById('import-preview-box')?.classList.add('hidden');
+      const ok = await syncSaveToCloud(true);
+      refreshAllVisibleViews();
+      if (ok) showToast('Respaldo JSON importado y sincronizado en la nube');
+    });
+
+    document.getElementById('btn-cleanup-legacy-req')?.addEventListener('click', () => {
+      document.getElementById('legacy-cleanup-confirm')?.classList.remove('hidden');
+    });
+    document.getElementById('btn-cleanup-legacy-cancel')?.addEventListener('click', () => {
+      document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
+    });
+    document.getElementById('btn-cleanup-legacy-confirm')?.addEventListener('click', () => {
+      try {
+        const toRemove = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i) || '';
+          if (k.startsWith('finanzas_jj_')) toRemove.push(k);
+        }
+        toRemove.forEach(k => localStorage.removeItem(k));
+      } catch (e) {}
+      document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
+      renderBackupModal();
+      refreshLegacyAuthBanner();
+      showToast('Datos locales antiguos eliminados de este navegador');
     });
 
     document.getElementById('btn-confirm-delete-account')?.addEventListener('click', () => {
@@ -5169,6 +5932,7 @@
       const currentValue = rawCurrent === '' ? capital : (parseFloat(rawCurrent) || 0);
       const quantity = parseFloat(document.getElementById('inv-quantity').value) || 0;
       const valuationMode = document.getElementById('inv-valuation-mode').value;
+      const wasEditing = !!editingInvId;
 
       const existing = editingInvId ? investments.find(i => i.id === editingInvId) : null;
       const payload = {
@@ -5187,7 +5951,7 @@
         valuationMode
       };
 
-      if (editingInvId) {
+      if (wasEditing) {
         const idx = investments.findIndex(i => i.id === editingInvId);
         if (idx !== -1) investments[idx] = payload;
       } else {
@@ -5198,7 +5962,7 @@
       closeInvestmentModal();
       renderInvestments();
       renderDashboard();
-      showToast(editingInvId ? 'Inversión actualizada' : 'Inversión guardada');
+      showToast(wasEditing ? 'Inversión actualizada' : 'Inversión guardada');
 
       if (valuationMode === 'Automática (en vivo)') {
         await refreshAllPrices(true);
@@ -5242,6 +6006,7 @@
       e.preventDefault();
       const cutoffRaw = parseInt(document.getElementById('debt-cutoff').value, 10);
       const dueRaw = parseInt(document.getElementById('debt-due').value, 10);
+      const wasEditing = !!editingDebtId;
       const existing = editingDebtId ? debts.find(x => x.id === editingDebtId) : null;
 
       const payload = {
@@ -5259,7 +6024,7 @@
         snoozedCycle: existing?.snoozedCycle || ''
       };
 
-      if (editingDebtId) {
+      if (wasEditing) {
         const idx = debts.findIndex(x => x.id === editingDebtId);
         if (idx !== -1) debts[idx] = payload;
       } else {
@@ -5269,7 +6034,7 @@
       saveState();
       closeDebtModal();
       renderDebts();
-      showToast(editingDebtId ? 'Tarjeta / deuda actualizada' : 'Tarjeta / deuda guardada');
+      showToast(wasEditing ? 'Tarjeta / deuda actualizada' : 'Tarjeta / deuda guardada');
     });
 
     document.getElementById('btn-debts-view-list')?.addEventListener('click', () => setDebtsViewMode('list'));
@@ -5537,19 +6302,7 @@
       if (e.target.id === 'modal-overlay') closeModal();
     });
 
-    // ==================== MENÚ LATERAL, HISTÓRICO Y ADMINISTRADOR ====================
-    const drawerOverlay = document.getElementById('drawer-overlay');
-    const recordsOverlay = document.getElementById('records-modal-overlay');
-    const adminOverlay = document.getElementById('admin-modal-overlay');
-    const adminConfirmBox = document.getElementById('admin-confirm-box');
-    const btnAdminReset = document.getElementById('btn-admin-reset-records');
-
-    document.getElementById('btn-menu')?.addEventListener('click', () => drawerOverlay?.classList.remove('hidden'));
-    document.getElementById('btn-close-drawer')?.addEventListener('click', () => drawerOverlay?.classList.add('hidden'));
-    drawerOverlay?.addEventListener('click', (e) => {
-      if (e.target === drawerOverlay) drawerOverlay.classList.add('hidden');
-    });
-
+    // ==================== HISTÓRICO Y ADMINISTRADOR ====================
     document.getElementById('menu-records')?.addEventListener('click', () => {
       drawerOverlay?.classList.add('hidden');
       renderRecordsModal();
@@ -5596,122 +6349,41 @@
       openAdminModal();
     });
 
-    function renderAdminUsersList() {
-      const countEl = document.getElementById('admin-users-count');
-      const listEl = document.getElementById('admin-users-list');
-      if (!countEl || !listEl) return;
-
-      const users = getUsers();
-      const usernames = Object.keys(users);
-      countEl.textContent = `${usernames.length} ${usernames.length === 1 ? 'usuario' : 'usuarios'}`;
-
-      if (usernames.length === 0) {
-        listEl.innerHTML = '<div class="text-[11px] text-slate-400 text-center py-2">No hay usuarios registrados.</div>';
-        return;
-      }
-
-      listEl.innerHTML = usernames.map(username => {
-        const isCurrent = currentUser === username;
-        const isConfirming = adminPendingDeleteUser === username;
-        const enc = encodeURIComponent(username);
-        return `
-          <div class="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-2 text-xs">
-            <div class="min-w-0">
-              <div class="font-bold text-slate-800 dark:text-slate-100 truncate flex items-center gap-1.5">
-                <span>${escapeHtmlCal(username)}</span>
-                ${isCurrent ? '<span class="text-[10px] px-1.5 py-0.5 rounded-md bg-brand-100 dark:bg-brand-600/25 text-brand-700 dark:text-brand-300 font-semibold">Activa</span>' : ''}
-              </div>
-              <div class="text-[10px] text-slate-400">Hash SHA-256 · Local</div>
-            </div>
-            ${isCurrent ? `
-              <span class="text-[10px] text-slate-400 shrink-0">En uso</span>
-            ` : isConfirming ? `
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" onclick="window.cancelAdminUserDelete()" class="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 text-[10px] font-semibold">No</button>
-                <button type="button" onclick="window.confirmAdminUserDelete('${enc}')" class="px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-semibold">Eliminar</button>
-              </div>
-            ` : `
-              <button type="button" onclick="window.requestAdminUserDelete('${enc}')" class="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 shrink-0" title="Eliminar usuario">
-                <i data-lucide="user-minus" class="w-3.5 h-3.5"></i>
-              </button>
-            `}
-          </div>
-        `;
-      }).join('');
-      safeIcons();
-    }
-
-    function requestAdminUserDelete(encodedName) {
-      adminPendingDeleteUser = decodeURIComponent(encodedName);
-      renderAdminUsersList();
-    }
-
-    function cancelAdminUserDelete() {
-      adminPendingDeleteUser = null;
-      renderAdminUsersList();
-    }
-
-    function confirmAdminUserDelete(encodedName) {
-      const username = decodeURIComponent(encodedName);
-      if (!username || username === currentUser) {
-        showToast('No puedes eliminar el usuario con sesión activa', 'error');
-        return;
-      }
-
-      const users = getUsers();
-      delete users[username];
-      saveUsers(users);
-
-      try {
-        localStorage.removeItem(userKey(STORAGE_KEY, username));
-        localStorage.removeItem(userKey(INVESTMENTS_KEY, username));
-        localStorage.removeItem(userKey(DEBTS_KEY, username));
-        localStorage.removeItem(userKey(HISTORY_KEY, username));
-        localStorage.removeItem(userKey(RECORDS_KEY, username));
-      } catch (e) {}
-
-      adminPendingDeleteUser = null;
-      renderAdminUsersList();
-      showToast(`Usuario ${username} eliminado`);
-    }
-
     function openAdminModal() {
       adminConfirmBox?.classList.add('hidden');
       btnAdminReset?.classList.remove('hidden');
-      adminPendingDeleteUser = null;
+      const emailEl = document.getElementById('admin-auth-email');
+      const uidEl = document.getElementById('admin-auth-uid');
+      if (emailEl) emailEl.textContent = getDisplayIdentity(firebaseUser) || '—';
+      if (uidEl) uidEl.textContent = firebaseUser?.uid || '—';
       const summary = document.getElementById('admin-records-summary');
       if (summary) {
         summary.textContent = `Récord diario: ${fmtMXN(records.maxDaily, true)} · Récord mensual: ${fmtMXN(records.maxMonthly, true)}`;
       }
-      renderAdminUsersList();
       adminOverlay?.classList.remove('hidden');
       safeIcons();
     }
 
-    document.getElementById('admin-create-user-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const nameInput = document.getElementById('admin-user-name');
-      const passInput = document.getElementById('admin-user-pass');
-      const username = nameInput.value.trim().toLowerCase();
-      const password = passInput.value;
+    document.getElementById('btn-admin-open-backup')?.addEventListener('click', () => {
+      adminOverlay?.classList.add('hidden');
+      openBackupModal();
+    });
 
-      if (!username || password.length < 4) {
-        showToast('Usuario y contraseña (mín. 4 caracteres) requeridos', 'error');
+    document.getElementById('btn-admin-send-reset')?.addEventListener('click', async () => {
+      if (!auth || !firebaseUser?.email) {
+        showToast('No hay cuenta asociada a esta sesión', 'error');
         return;
       }
-
-      const users = getUsers();
-      if (users[username]) {
-        showToast('Ese usuario ya existe', 'error');
+      if (isSyntheticEmail(firebaseUser.email)) {
+        showToast('Los usuarios sin correo real se restablecen desde Firebase Console → Authentication.', 'error');
         return;
       }
-
-      users[username] = { hash: await hashPassword(password), createdAt: new Date().toISOString() };
-      saveUsers(users);
-      nameInput.value = '';
-      passInput.value = '';
-      renderAdminUsersList();
-      showToast(`Usuario ${username} creado`);
+      try {
+        await sendPasswordResetEmail(auth, firebaseUser.email);
+        showToast(`Enlace de restablecimiento enviado a ${firebaseUser.email}`);
+      } catch (err) {
+        showToast(formatFirebaseError(err), 'error');
+      }
     });
 
     document.getElementById('btn-close-admin')?.addEventListener('click', () => adminOverlay?.classList.add('hidden'));
@@ -5736,7 +6408,7 @@
         maxMonthlyDate: '',
         sinceDate: todayStr
       };
-      saveState();
+      saveState(true);
       renderRecordsModal();
       openAdminModal();
       showToast('Histórico y Récord Máximo borrados');
@@ -5744,19 +6416,20 @@
 
     document.getElementById('menu-about')?.addEventListener('click', () => {
       drawerOverlay?.classList.add('hidden');
-      showToast('Finanzas JJ · Cuentas, Inversiones, Tarjetas y Calendario');
+      showToast('Finanzas JJ v2.1 · Usuario en Nube (Firebase Auth + Firestore)');
     });
 
-    document.getElementById('btn-logout-demo')?.addEventListener('click', () => {
+    document.getElementById('btn-logout-demo')?.addEventListener('click', async () => {
       drawerOverlay?.classList.add('hidden');
-      if (unsubscribePortfolio) {
-        unsubscribePortfolio();
-        unsubscribePortfolio = null;
+      try {
+        if (hasUnsavedChanges && isCloudHydrated && firebaseUser) {
+          await syncSaveToCloud(true);
+        }
+        if (auth) await signOut(auth);
+        showToast('Sesión cerrada');
+      } catch (err) {
+        showToast(formatFirebaseError(err), 'error');
       }
-      currentUser = null;
-      try { localStorage.removeItem(SESSION_KEY); } catch (e) {}
-      updateAuthUI();
-      showToast('Sesión cerrada');
     });
 
     // ==================== EVENTOS DE AUTH Y TARJETAS DASHBOARD ====================
@@ -5765,8 +6438,30 @@
     document.getElementById('auth-toggle-theme')?.addEventListener('click', () => {
       prefs.dark = !prefs.dark;
       document.documentElement.classList.toggle('dark', prefs.dark);
-      saveState();
+      if (firebaseUser && isCloudHydrated) saveState(false);
       updateThemeUI();
+    });
+
+    document.getElementById('btn-forgot-password')?.addEventListener('click', async () => {
+      const parsed = normalizeIdentifierToEmail(document.getElementById('login-username').value);
+      if (parsed.error) {
+        showAuthError('Escribe tu usuario o correo electrónico arriba.');
+        return;
+      }
+      if (parsed.isSynthetic) {
+        showAuthError('Las cuentas creadas con nombre de usuario (sin correo real) no reciben correos de recuperación. Restablece la contraseña desde Firebase Console → Authentication.');
+        return;
+      }
+      if (!auth) {
+        showAuthError('Firebase Auth todavía no está disponible.');
+        return;
+      }
+      try {
+        await sendPasswordResetEmail(auth, parsed.email);
+        showAuthSuccess(`Te enviamos un enlace para restablecer tu contraseña a ${parsed.email}. Revisa tu correo o spam.`);
+      } catch (err) {
+        showAuthError(formatFirebaseError(err));
+      }
     });
 
     document.querySelectorAll('[data-toggle-pass]').forEach(btn => {
@@ -5785,44 +6480,49 @@
 
     document.getElementById('auth-login-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const username = document.getElementById('login-username').value.trim().toLowerCase();
+      const parsed = normalizeIdentifierToEmail(document.getElementById('login-username').value);
       const password = document.getElementById('login-password').value;
-      if (!username || password.length < 4) {
-        showAuthError('Ingresa un usuario y una contraseña de al menos 4 caracteres.');
+      const submitBtn = document.getElementById('auth-submit-btn');
+
+      if (parsed.error) {
+        showAuthError(parsed.error);
+        return;
+      }
+      if (password.length < 6) {
+        showAuthError('La contraseña debe tener al menos 6 caracteres.');
+        return;
+      }
+      if (!auth || !cloudEnabled) {
+        showAuthError('No se pudo conectar con Firebase Authentication. Revisa tu conexión.');
         return;
       }
 
-      const users = getUsers();
-      const passHash = await hashPassword(password);
-
-      if (authMode === 'register') {
-        if (users[username]) {
-          showAuthError('Ese usuario ya existe. Cambia a "Iniciar Sesión".');
-          return;
-        }
-        users[username] = { hash: passHash, createdAt: new Date().toISOString() };
-        saveUsers(users);
-      } else {
-        const record = users[username];
-        if (!record || record.hash !== passHash) {
-          showAuthError('Usuario o contraseña incorrectos.');
-          return;
-        }
-      }
-
-      currentUser = username;
-      try { localStorage.setItem(SESSION_KEY, currentUser); } catch (err) {}
-      document.getElementById('login-password').value = '';
       document.getElementById('auth-error')?.classList.add('hidden');
-
-      loadState();
-      if (cloudEnabled && firebaseUser) {
-        await hydrateUserCloudData(currentUser);
-        subscribeUserCloudData(currentUser);
+      document.getElementById('auth-success')?.classList.add('hidden');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = authMode === 'register' ? 'Creando cuenta...' : 'Iniciando sesión...';
       }
-      updateAuthUI();
-      switchTab('dashboard');
-      showToast(authMode === 'register' ? `Cuenta creada para ${username}` : `Bienvenido, ${username}`);
+
+      try {
+        pendingAuthToast = authMode === 'register'
+          ? `Cuenta creada para ${parsed.display}`
+          : `Bienvenido, ${parsed.display}`;
+        if (authMode === 'register') {
+          await createUserWithEmailAndPassword(auth, parsed.email, password);
+        } else {
+          await signInWithEmailAndPassword(auth, parsed.email, password);
+        }
+        document.getElementById('login-password').value = '';
+      } catch (err) {
+        pendingAuthToast = '';
+        showAuthError(formatFirebaseError(err));
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = authMode === 'login' ? 'Entrar' : 'Crear Cuenta y Entrar';
+        }
+      }
     });
 
     document.getElementById('btn-close-freedom')?.addEventListener('click', () => {
@@ -5873,28 +6573,22 @@
     window.snoozeAlert = snoozeAlert;
     window.pickEntity = pickEntity;
     window.selectColor = selectColor;
-    window.requestAdminUserDelete = requestAdminUserDelete;
-    window.cancelAdminUserDelete = cancelAdminUserDelete;
-    window.confirmAdminUserDelete = confirmAdminUserDelete;
+    window.exportLegacyProfile = exportLegacyProfile;
+    window.requestMigrateLegacyProfile = requestMigrateLegacyProfile;
+    window.cancelMigrateLegacyProfile = cancelMigrateLegacyProfile;
+    window.confirmMigrateLegacyProfile = confirmMigrateLegacyProfile;
     window.selectHistoryMonth = selectHistoryMonth;
     window.setHistoryDetailTab = setHistoryDetailTab;
     window.openEditHistoryMonth = openEditHistoryMonth;
     window.requestDeleteHistoryMonth = requestDeleteHistoryMonth;
 
     // ==================== INICIALIZACIÓN ====================
-    try {
-      const savedSession = localStorage.getItem(SESSION_KEY);
-      const users = getUsers();
-      if (savedSession && users[savedSession]) {
-        currentUser = savedSession;
-      }
-    } catch (e) {}
-
-    loadState();
+    resetInMemoryState();
     initColorPalette();
     initDebtColorPalette();
     setAuthMode('login');
     updateAuthUI();
+    refreshLegacyAuthBanner();
     switchTab('dashboard');
     initFirebaseCloud();
   </script>
