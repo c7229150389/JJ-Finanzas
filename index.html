@@ -1958,6 +1958,7 @@
       onAuthStateChanged
     } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import {
+      initializeFirestore,
       getFirestore,
       doc,
       getDoc,
@@ -1977,12 +1978,15 @@
     };
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'finanzas-jj-web';
     const rawFirebaseConfig = typeof __firebase_config !== 'undefined' ? __firebase_config : null;
+    const FIRESTORE_DATABASE_ID = '(default)';
 
     let firebaseApp = null;
     let auth = null;
     let db = null;
     let firebaseUser = null;
     let cloudEnabled = false;
+    let activeProjectId = '';
+    let usingRestFallback = false;
     let unsubscribePortfolio = null;
     let activeHydratedUid = null;
     let isCloudHydrated = false;
@@ -2038,6 +2042,7 @@
 
     function formatFirebaseError(err) {
       const code = String(err?.code || '');
+      const detail = String(err?.message || '').trim();
       const map = {
         'auth/invalid-email': 'El usuario o correo no tiene un formato válido.',
         'auth/user-disabled': 'Esta cuenta está deshabilitada.',
@@ -2050,10 +2055,15 @@
         'auth/network-request-failed': 'Error de red al conectar con Firebase. Revisa tu conexión.',
         'auth/unauthorized-domain': 'Dominio no autorizado. Agrega este dominio en Firebase Console > Authentication > Settings > Authorized domains.',
         'auth/operation-not-allowed': 'El método Correo/Contraseña no está habilitado en Firebase Console > Authentication > Sign-in method.',
+        'database-not-found': `La base de datos Firestore "${FIRESTORE_DATABASE_ID}" no existe en el proyecto "${activeProjectId || 'jjfinanzas-9ddd2'}". Créala en Firebase Console > Firestore Database (modo Nativo, ID exacto "(default)").`,
+        'failed-precondition': `Firestore requiere configuración adicional en Firebase Console.${detail ? ` (${detail})` : ''}`,
+        'invalid-argument': `Datos inválidos para Firestore (verifica que el archivo no supere 1 MB).${detail ? ` (${detail})` : ''}`,
         'permission-denied': 'Firestore rechazó el acceso (permission-denied). Actualiza las reglas para artifacts/{appId}/users/{userId}.',
-        'unavailable': 'Firestore no está disponible temporalmente. Revisa tu conexión.'
+        'unavailable': navigator.onLine === false
+          ? 'Tu dispositivo no tiene conexión a internet. Reconéctate e intenta de nuevo.'
+          : `No se pudo conectar con Firestore (${detail || 'client is offline'}). Verifica que la base de datos "(default)" esté creada en Firebase Console y que ningún bloqueador (AdBlock, Brave Shields, VPN, antivirus o proxy) bloquee firestore.googleapis.com.`
       };
-      return map[code] || (err?.message ? `${code ? code + ': ' : ''}${err.message}` : 'Error desconocido al conectar con Firebase.');
+      return map[code] || (detail ? `${code ? code + ': ' : ''}${detail}` : 'Error desconocido al conectar con Firebase.');
     }
 
     function setSyncStatus(state, customLabel = '') {
@@ -2074,26 +2084,30 @@
       const map = {
         idle: { dot: 'bg-slate-400', text: customLabel || 'En espera', badgeCls: 'bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300' },
         syncing: { dot: 'bg-amber-400 animate-pulse', text: customLabel || 'Sincronizando...', badgeCls: 'bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200' },
-        synced: { dot: 'bg-emerald-500', text: customLabel || 'Sincronizado', badgeCls: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' },
+        synced: {
+          dot: 'bg-emerald-500',
+          text: customLabel || (usingRestFallback ? 'Sincronizado (HTTPS)' : 'Sincronizado'),
+          badgeCls: 'bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+        },
         error: { dot: 'bg-rose-500', text: customLabel || 'Error de nube', badgeCls: 'bg-rose-100 dark:bg-rose-500/20 text-rose-700 dark:text-rose-300' }
       };
-      const cfg = map[state] || map.idle;
-      if (dot) dot.className = `w-2 h-2 rounded-full shrink-0 ${cfg.dot}`;
-      if (label) label.textContent = cfg.text;
+      const cur = map[state] || map.idle;
+      if (dot) dot.className = `w-2 h-2 rounded-full ${cur.dot} shrink-0`;
+      if (label) label.textContent = cur.text;
+      if (btn) btn.title = state === 'error' && lastCloudError ? lastCloudError : 'Estado de sincronización en la nube';
       if (badge) {
-        badge.textContent = cfg.text;
-        badge.className = `px-2 py-0.5 rounded-full text-[10px] font-bold ${cfg.badgeCls}`;
+        badge.textContent = cur.text;
+        badge.className = `px-2 py-0.5 rounded-full text-[10px] font-bold ${cur.badgeCls}`;
       }
+      if (lastEl) lastEl.textContent = lastSyncedAt || '—';
       if (errEl) {
-        if (state === 'error' && lastCloudError) {
+        if (lastCloudError && state === 'error') {
           errEl.textContent = lastCloudError;
           errEl.classList.remove('hidden');
         } else {
-          errEl.textContent = '';
           errEl.classList.add('hidden');
         }
       }
-      if (lastEl) lastEl.textContent = lastSyncedAt || '—';
     }
 
     function getSyncablePrefs() {
@@ -2119,12 +2133,188 @@
 
     function mergeSyncedPrefs(remotePrefs) {
       if (!remotePrefs || typeof remotePrefs !== 'object') return;
-      const keys = Object.keys(getSyncablePrefs());
-      keys.forEach(k => {
-        if (Object.prototype.hasOwnProperty.call(remotePrefs, k)) {
-          prefs[k] = remotePrefs[k];
-        }
+      if (typeof remotePrefs.dark === 'boolean') prefs.dark = remotePrefs.dark;
+      if (typeof remotePrefs.hidden === 'boolean') prefs.hidden = remotePrefs.hidden;
+      if (typeof remotePrefs.showLabels === 'boolean') prefs.showLabels = remotePrefs.showLabels;
+      if (typeof remotePrefs.showFreedom === 'boolean') prefs.showFreedom = remotePrefs.showFreedom;
+      if (typeof remotePrefs.showMaturities === 'boolean') prefs.showMaturities = remotePrefs.showMaturities;
+      if (Number(remotePrefs.monthlyExpense) > 0) prefs.monthlyExpense = Number(remotePrefs.monthlyExpense);
+      if (typeof remotePrefs.includeAccounts === 'boolean') prefs.includeAccounts = remotePrefs.includeAccounts;
+      if (typeof remotePrefs.includeInvestments === 'boolean') prefs.includeInvestments = remotePrefs.includeInvestments;
+      if (typeof remotePrefs.histIncludeAccounts === 'boolean') prefs.histIncludeAccounts = remotePrefs.histIncludeAccounts;
+      if (typeof remotePrefs.histIncludeInvestments === 'boolean') prefs.histIncludeInvestments = remotePrefs.histIncludeInvestments;
+      if (typeof remotePrefs.histIncludeDebts === 'boolean') prefs.histIncludeDebts = remotePrefs.histIncludeDebts;
+      if (Number(remotePrefs.debtAlertDays) >= 1) prefs.debtAlertDays = Number(remotePrefs.debtAlertDays);
+      if (typeof remotePrefs.finnhubApiKey === 'string') prefs.finnhubApiKey = remotePrefs.finnhubApiKey;
+      if (Number(remotePrefs.fxUsdMxn) > 0) prefs.fxUsdMxn = Number(remotePrefs.fxUsdMxn);
+      if (Number(remotePrefs.fxEurMxn) > 0) prefs.fxEurMxn = Number(remotePrefs.fxEurMxn);
+      if (typeof remotePrefs.lastPriceUpdate === 'string') prefs.lastPriceUpdate = remotePrefs.lastPriceUpdate;
+    }
+
+    // ==================== RESPALDO REST API PARA FIRESTORE ====================
+    function withReadTimeout(promise, ms = 12000) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject({ code: 'unavailable', message: 'Tiempo de espera agotado al leer Firestore (WebChannel/LongPolling).' });
+        }, ms);
+        promise.then(
+          (val) => { clearTimeout(timer); resolve(val); },
+          (err) => { clearTimeout(timer); reject(err); }
+        );
       });
+    }
+
+    function toFirestoreValue(val) {
+      if (val === null || val === undefined) return { nullValue: null };
+      if (val instanceof Date) return { stringValue: val.toISOString() };
+      if (typeof val === 'boolean') return { booleanValue: val };
+      if (typeof val === 'number') {
+        if (!Number.isFinite(val)) return { doubleValue: 0 };
+        if (Number.isInteger(val) && Math.abs(val) <= Number.MAX_SAFE_INTEGER) {
+          return { integerValue: String(val) };
+        }
+        return { doubleValue: val };
+      }
+      if (typeof val === 'string') return { stringValue: val };
+      if (Array.isArray(val)) {
+        const clean = val.filter(x => x !== undefined).map(toFirestoreValue);
+        return clean.length > 0 ? { arrayValue: { values: clean } } : { arrayValue: {} };
+      }
+      if (typeof val === 'object') {
+        return { mapValue: { fields: toFirestoreFields(val) } };
+      }
+      return { stringValue: String(val) };
+    }
+
+    function toFirestoreFields(obj) {
+      const fields = {};
+      if (!obj || typeof obj !== 'object') return fields;
+      Object.entries(obj).forEach(([k, v]) => {
+        if (v !== undefined) fields[k] = toFirestoreValue(v);
+      });
+      return fields;
+    }
+
+    function fromFirestoreValue(val) {
+      if (!val || typeof val !== 'object') return null;
+      if ('nullValue' in val) return null;
+      if ('booleanValue' in val) return Boolean(val.booleanValue);
+      if ('integerValue' in val) return Number(val.integerValue);
+      if ('doubleValue' in val) return Number(val.doubleValue);
+      if ('stringValue' in val) return String(val.stringValue);
+      if ('timestampValue' in val) return String(val.timestampValue);
+      if ('arrayValue' in val) {
+        return Array.isArray(val.arrayValue?.values)
+          ? val.arrayValue.values.map(fromFirestoreValue)
+          : [];
+      }
+      if ('mapValue' in val) {
+        return fromFirestoreFields(val.mapValue?.fields || {});
+      }
+      return null;
+    }
+
+    function fromFirestoreFields(fields) {
+      const out = {};
+      if (!fields || typeof fields !== 'object') return out;
+      Object.entries(fields).forEach(([k, v]) => {
+        out[k] = fromFirestoreValue(v);
+      });
+      return out;
+    }
+
+    function getFirestoreRestDocUrl(uid) {
+      const project = encodeURIComponent(activeProjectId || FIREBASE_CONFIG_OVERRIDE.projectId);
+      const database = encodeURIComponent(FIRESTORE_DATABASE_ID);
+      const safeAppId = encodeURIComponent(appId);
+      const safeUid = encodeURIComponent(uid);
+      return `https://firestore.googleapis.com/v1/projects/${project}/databases/${database}/documents/artifacts/${safeAppId}/users/${safeUid}/portfolio/state`;
+    }
+
+    async function mapRestError(res, fallbackMsg) {
+      let errJson = null;
+      try {
+        errJson = await res.json();
+      } catch (e) {}
+      const status = String(errJson?.error?.status || '');
+      const msg = String(errJson?.error?.message || fallbackMsg || `HTTP ${res.status}`);
+      const lowerMsg = msg.toLowerCase();
+
+      if ((res.status === 404 || status === 'NOT_FOUND') && lowerMsg.includes('database') && lowerMsg.includes('does not exist')) {
+        return { code: 'database-not-found', message: msg, isDocNotFound: false };
+      }
+      if (res.status === 404 || status === 'NOT_FOUND') {
+        return { code: 'not-found', message: msg, isDocNotFound: true };
+      }
+      if (res.status === 403 || status === 'PERMISSION_DENIED') {
+        return { code: 'permission-denied', message: msg, isDocNotFound: false };
+      }
+      if (res.status === 400 || status === 'INVALID_ARGUMENT') {
+        return { code: 'invalid-argument', message: msg, isDocNotFound: false };
+      }
+      if (status === 'FAILED_PRECONDITION') {
+        return { code: 'failed-precondition', message: msg, isDocNotFound: false };
+      }
+      if (res.status === 503 || status === 'UNAVAILABLE') {
+        return { code: 'unavailable', message: msg, isDocNotFound: false };
+      }
+      return { code: status ? status.toLowerCase() : `http-${res.status}`, message: msg, isDocNotFound: false };
+    }
+
+    async function firestoreRestGet(uid) {
+      try {
+        const token = await firebaseUser.getIdToken();
+        const res = await fetch(getFirestoreRestDocUrl(uid), {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!res.ok) {
+          const parsed = await mapRestError(res, 'Error al consultar documento por HTTPS');
+          if (parsed.isDocNotFound) return { exists: false, data: null };
+          throw parsed;
+        }
+        const json = await res.json();
+        return { exists: true, data: fromFirestoreFields(json?.fields || {}) };
+      } catch (err) {
+        if (err?.code) throw err;
+        throw {
+          code: 'unavailable',
+          message: navigator.onLine === false
+            ? 'Tu dispositivo está sin conexión a internet.'
+            : `No se pudo alcanzar firestore.googleapis.com (${err?.message || 'bloqueo de red o extensión'}).`
+        };
+      }
+    }
+
+    async function firestoreRestSet(uid, payload) {
+      try {
+        const token = await firebaseUser.getIdToken();
+        const fields = toFirestoreFields(payload);
+        const maskParams = Object.keys(fields)
+          .map(k => `updateMask.fieldPaths=${encodeURIComponent(k)}`)
+          .join('&');
+        const url = `${getFirestoreRestDocUrl(uid)}${maskParams ? `?${maskParams}` : ''}`;
+        const res = await fetch(url, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ fields })
+        });
+        if (!res.ok) {
+          throw await mapRestError(res, 'Error al guardar documento por HTTPS');
+        }
+        return true;
+      } catch (err) {
+        if (err?.code) throw err;
+        throw {
+          code: 'unavailable',
+          message: navigator.onLine === false
+            ? 'Tu dispositivo está sin conexión a internet.'
+            : `No se pudo alcanzar firestore.googleapis.com (${err?.message || 'bloqueo de red o extensión'}).`
+        };
+      }
     }
 
     async function initFirebaseCloud() {
@@ -2136,9 +2326,22 @@
           if (badge) badge.textContent = 'Error: falta configuración Firebase';
           return;
         }
+        activeProjectId = cfg.projectId;
         firebaseApp = initializeApp(cfg);
         auth = getAuth(firebaseApp);
-        db = getFirestore(firebaseApp);
+        // Long-polling evita que proxies, antivirus o extensiones bloqueen WebChannel y disparen "client is offline"
+        try {
+          db = initializeFirestore(
+            firebaseApp,
+            {
+              experimentalForceLongPolling: true,
+              ignoreUndefinedProperties: true
+            },
+            FIRESTORE_DATABASE_ID
+          );
+        } catch (initErr) {
+          db = getFirestore(firebaseApp, FIRESTORE_DATABASE_ID);
+        }
         cloudEnabled = true;
 
         if (badge) badge.textContent = 'Usuario en nube · Firebase Auth + Firestore';
@@ -2171,6 +2374,7 @@
         currentUser = null;
         activeHydratedUid = null;
         isCloudHydrated = false;
+        usingRestFallback = false;
         hasUnsavedChanges = false;
         lastCloudError = '';
         lastSyncedAt = '';
@@ -2192,11 +2396,12 @@
 
       activeHydratedUid = user.uid;
       isCloudHydrated = false;
+      usingRestFallback = false;
       setSyncStatus('syncing', 'Cargando datos...');
 
       const ok = await hydrateUserCloudData(user.uid);
       if (ok && firebaseUser && firebaseUser.uid === user.uid) {
-        subscribeUserCloudData(user.uid);
+        if (!usingRestFallback) subscribeUserCloudData(user.uid);
         switchTab(currentTab || 'dashboard');
         if (pendingAuthToast) {
           showToast(pendingAuthToast);
@@ -2231,20 +2436,38 @@
       if (!cloudEnabled || !db || !firebaseUser || !isCloudHydrated || isApplyingRemoteSnapshot) return false;
       const ref = getUserPortfolioDocRef(firebaseUser.uid);
       if (!ref) return false;
+      const payload = {
+        ownerUsername: currentUser || '',
+        ownerEmail: firebaseUser.email || '',
+        ownerUid: firebaseUser.uid,
+        accounts,
+        investments,
+        debts,
+        history,
+        records,
+        prefs: getSyncablePrefs(),
+        updatedAt: new Date().toISOString()
+      };
       setSyncStatus('syncing', 'Guardando...');
       try {
-        await setDoc(ref, {
-          ownerUsername: currentUser || '',
-          ownerEmail: firebaseUser.email || '',
-          ownerUid: firebaseUser.uid,
-          accounts,
-          investments,
-          debts,
-          history,
-          records,
-          prefs: getSyncablePrefs(),
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
+        if (usingRestFallback) {
+          await firestoreRestSet(firebaseUser.uid, payload);
+        } else {
+          try {
+            await setDoc(ref, payload, { merge: true });
+          } catch (sdkErr) {
+            if (sdkErr?.code === 'unavailable') {
+              await firestoreRestSet(firebaseUser.uid, payload);
+              usingRestFallback = true;
+              if (unsubscribePortfolio) {
+                unsubscribePortfolio();
+                unsubscribePortfolio = null;
+              }
+            } else {
+              throw sdkErr;
+            }
+          }
+        }
         hasUnsavedChanges = false;
         lastCloudError = '';
         lastSyncedAt = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
@@ -2264,6 +2487,7 @@
         unsubscribePortfolio();
         unsubscribePortfolio = null;
       }
+      if (usingRestFallback) return;
       const ref = getUserPortfolioDocRef(uid);
       if (!ref) return;
 
@@ -2284,6 +2508,7 @@
           }
         },
         (err) => {
+          if (usingRestFallback && err?.code === 'unavailable') return;
           lastCloudError = formatFirebaseError(err);
           setSyncStatus('error', 'Error de escucha');
           showToast(`Conexión en tiempo real interrumpida: ${lastCloudError}`, 'error');
@@ -2291,15 +2516,34 @@
       );
     }
 
-    async function hydrateUserCloudData(uid) {
+    async function hydrateUserCloudData(uid, options = {}) {
+      const { skipAutoBackupModal = false } = options;
       const ref = getUserPortfolioDocRef(uid);
       if (!ref) return false;
       try {
-        const snap = await getDoc(ref);
-        if (snap.exists()) {
+        let docExists = false;
+        let docData = null;
+
+        try {
+          const snap = await withReadTimeout(getDoc(ref), 12000);
+          docExists = snap.exists();
+          docData = docExists ? (snap.data() || {}) : null;
+        } catch (sdkErr) {
+          if (sdkErr?.code === 'unavailable') {
+            // Respaldo inmediato vía HTTPS REST API (diagnostica si falta la DB "(default)" o eluden bloqueos de WebChannel)
+            const restSnap = await firestoreRestGet(uid);
+            docExists = restSnap.exists;
+            docData = restSnap.data;
+            usingRestFallback = true;
+          } else {
+            throw sdkErr;
+          }
+        }
+
+        if (docExists) {
           isApplyingRemoteSnapshot = true;
           try {
-            applyPortfolioState(snap.data() || {});
+            applyPortfolioState(docData || {});
             upsertCurrentMonthSnapshot();
           } finally {
             isApplyingRemoteSnapshot = false;
@@ -2320,12 +2564,12 @@
         refreshAllVisibleViews();
 
         const legacy = detectLegacyLocalPortfolios();
-        if (legacy.length > 0) {
+        if (legacy.length > 0 && !skipAutoBackupModal) {
           // No sobrescribe Firestore aún para darle prioridad a la migración del usuario
           hasUnsavedChanges = false;
           setSyncStatus('synced', 'Listo para migrar');
           openBackupModal();
-        } else {
+        } else if (!skipAutoBackupModal) {
           await performCloudSave();
         }
         return true;
@@ -2343,14 +2587,42 @@
       if (!firebaseUser) return;
       if (!isCloudHydrated) {
         setSyncStatus('syncing', 'Reintentando...');
-        const ok = await hydrateUserCloudData(firebaseUser.uid);
+        const ok = await hydrateUserCloudData(firebaseUser.uid, { skipAutoBackupModal: true });
         if (ok) {
-          subscribeUserCloudData(firebaseUser.uid);
-          showToast('Conectado y sincronizado con Firestore');
+          if (!usingRestFallback) subscribeUserCloudData(firebaseUser.uid);
+          showToast(usingRestFallback
+            ? 'Conectado con Firestore (modo HTTPS)'
+            : 'Conectado y sincronizado con Firestore');
+        }
+      } else if (usingRestFallback && !hasUnsavedChanges) {
+        setSyncStatus('syncing', 'Actualizando...');
+        try {
+          const restSnap = await firestoreRestGet(firebaseUser.uid);
+          if (restSnap.exists) {
+            isApplyingRemoteSnapshot = true;
+            try {
+              applyPortfolioState(restSnap.data || {});
+            } finally {
+              isApplyingRemoteSnapshot = false;
+            }
+            refreshAllVisibleViews();
+          }
+          lastCloudError = '';
+          lastSyncedAt = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+          setSyncStatus('synced');
+          showToast('Portafolio sincronizado (HTTPS)');
+        } catch (err) {
+          lastCloudError = formatFirebaseError(err);
+          setSyncStatus('error', 'Error de nube');
+          showToast(`Error al sincronizar: ${lastCloudError}`, 'error');
         }
       } else {
         const ok = await syncSaveToCloud(true);
-        if (ok) showToast('Portafolio sincronizado en la nube');
+        if (ok) {
+          showToast(usingRestFallback
+            ? 'Portafolio sincronizado en la nube (HTTPS)'
+            : 'Portafolio sincronizado en la nube');
+        }
       }
       renderBackupModal();
     }
@@ -5651,8 +5923,16 @@
     }
 
     async function confirmMigrateLegacyProfile(encodedKey) {
+      if (!firebaseUser) {
+        showToast('Inicia sesión primero para migrar tu portafolio.', 'error');
+        return;
+      }
       if (!isCloudHydrated) {
-        showToast('Corrige primero la conexión/reglas de Firestore antes de migrar.', 'error');
+        await hydrateUserCloudData(firebaseUser.uid, { skipAutoBackupModal: true });
+      }
+      if (!isCloudHydrated) {
+        showToast(`No se pudo conectar con Firestore: ${lastCloudError || 'revisa tu conexión y reglas.'}`, 'error');
+        renderBackupModal();
         return;
       }
       const key = decodeURIComponent(encodedKey);
@@ -5673,7 +5953,9 @@
       pendingMigrateProfileKey = null;
       const ok = await syncSaveToCloud(true);
       refreshAllVisibleViews();
-      if (ok) showToast(`Perfil "${profile.label}" migrado a tu cuenta en la nube`);
+      if (ok) {
+        showToast(`Perfil "${profile.label}" migrado a tu cuenta${usingRestFallback ? ' (HTTPS)' : ' en la nube'}`);
+      }
     }
 
     document.getElementById('btn-menu')?.addEventListener('click', () => drawerOverlay?.classList.remove('hidden'));
@@ -5754,61 +6036,124 @@
 
     document.getElementById('btn-confirm-import-json')?.addEventListener('click', async () => {
       if (!pendingImportPayload) return;
-      if (!isCloudHydrated) {
-        showToast('Corrige primero la conexión/reglas de Firestore antes de importar.', 'error');
+      if (!firebaseUser) {
+        showToast('Inicia sesión primero para importar tu respaldo.', 'error');
         return;
       }
-      applyPortfolioState(pendingImportPayload);
-      upsertCurrentMonthSnapshot();
-      pendingImportPayload = null;
-      document.getElementById('import-preview-box')?.classList.add('hidden');
-      const ok = await syncSaveToCloud(true);
-      refreshAllVisibleViews();
-      if (ok) showToast('Respaldo JSON importado y sincronizado en la nube');
+      const confirmBtn = document.getElementById('btn-confirm-import-json');
+      if (confirmBtn) {
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Subiendo...';
+      }
+      try {
+        if (!isCloudHydrated) {
+          await hydrateUserCloudData(firebaseUser.uid, { skipAutoBackupModal: true });
+        }
+        if (!isCloudHydrated) {
+          showToast(`No se pudo conectar con Firestore: ${lastCloudError || 'revisa tu conexión.'}`, 'error');
+          renderBackupModal();
+          return;
+        }
+        applyPortfolioState(pendingImportPayload);
+        upsertCurrentMonthSnapshot();
+        pendingImportPayload = null;
+        document.getElementById('import-preview-box')?.classList.add('hidden');
+        const ok = await syncSaveToCloud(true);
+        refreshAllVisibleViews();
+        if (ok) {
+          showToast(usingRestFallback
+            ? 'Respaldo JSON importado y sincronizado (modo HTTPS)'
+            : 'Respaldo JSON importado y sincronizado en la nube');
+        }
+      } finally {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = 'Reemplazar y subir';
+        }
+      }
     });
 
+    function cleanupLegacyLocalData() {
+      try {
+        const toRemove = [];
+        const prefixes = [
+          STORAGE_KEY,
+          INVESTMENTS_KEY,
+          DEBTS_KEY,
+          HISTORY_KEY,
+          RECORDS_KEY,
+          LEGACY_USERS_KEY,
+          'finanzas_jj_session_v1'
+        ];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i) || '';
+          if (prefixes.some(p => k === p || k.startsWith(p + '_'))) {
+            toRemove.push(k);
+          }
+        }
+        toRemove.forEach(k => localStorage.removeItem(k));
+        document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
+        renderBackupModal();
+        refreshLegacyAuthBanner();
+        showToast('Datos locales antiguos eliminados de este navegador');
+      } catch (e) {
+        showToast('No se pudieron limpiar los datos locales', 'error');
+      }
+    }
+
+    function openAdminModal() {
+      adminConfirmBox?.classList.add('hidden');
+      btnAdminReset?.classList.remove('hidden');
+      const emailEl = document.getElementById('admin-auth-email');
+      const uidEl = document.getElementById('admin-auth-uid');
+      if (emailEl) emailEl.textContent = getDisplayIdentity(firebaseUser) || 'Sin sesión';
+      if (uidEl) uidEl.textContent = firebaseUser?.uid || '—';
+      const summaryEl = document.getElementById('admin-records-summary');
+      if (summaryEl) {
+        summaryEl.textContent =
+          `Récord diario: ${fmtMXN(records.maxDaily, true)} · Récord mensual: ${fmtMXN(records.maxMonthly, true)}`;
+      }
+      adminOverlay?.classList.remove('hidden');
+      safeIcons();
+    }
+
+    // Limpieza de datos locales antiguos
     document.getElementById('btn-cleanup-legacy-req')?.addEventListener('click', () => {
       document.getElementById('legacy-cleanup-confirm')?.classList.remove('hidden');
     });
     document.getElementById('btn-cleanup-legacy-cancel')?.addEventListener('click', () => {
       document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
     });
-    document.getElementById('btn-cleanup-legacy-confirm')?.addEventListener('click', () => {
-      try {
-        const toRemove = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i) || '';
-          if (k.startsWith('finanzas_jj_')) toRemove.push(k);
-        }
-        toRemove.forEach(k => localStorage.removeItem(k));
-      } catch (e) {}
-      document.getElementById('legacy-cleanup-confirm')?.classList.add('hidden');
-      renderBackupModal();
-      refreshLegacyAuthBanner();
-      showToast('Datos locales antiguos eliminados de este navegador');
+    document.getElementById('btn-cleanup-legacy-confirm')?.addEventListener('click', cleanupLegacyLocalData);
+
+    // Navegación principal (barra inferior)
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
     });
 
-    document.getElementById('btn-confirm-delete-account')?.addEventListener('click', () => {
-      if (!pendingDeleteTarget) return;
-      const { kind, id } = pendingDeleteTarget;
-      closeDeleteAccountModal();
-      if (kind === 'account') deleteAccount(id);
-      else if (kind === 'investment') deleteInvestment(id);
-      else if (kind === 'debt') deleteDebt(id);
-      else if (kind === 'history') deleteHistoryMonth(id);
+    // Tema y privacidad
+    document.getElementById('btn-theme')?.addEventListener('click', () => {
+      prefs.dark = !prefs.dark;
+      document.documentElement.classList.toggle('dark', prefs.dark);
+      saveState();
+      updateThemeUI();
+      if (currentTab === 'dashboard') renderDashboard();
+      if (!document.getElementById('history-modal-overlay')?.classList.contains('hidden')) renderMonthlyHistory();
     });
 
-    document.getElementById('btn-cancel-delete-account')?.addEventListener('click', closeDeleteAccountModal);
-    deleteAccountOverlay?.addEventListener('click', (e) => {
-      if (e.target === deleteAccountOverlay) closeDeleteAccountModal();
+    document.getElementById('btn-privacy')?.addEventListener('click', () => {
+      prefs.hidden = !prefs.hidden;
+      saveState();
+      updatePrivacyUI();
+      refreshAllVisibleViews();
     });
 
-    // Filtros independientes: Cuentas / Inversiones (Dashboard e Histórico)
+    // Filtros independientes de Cuentas e Inversiones (Dashboard e Histórico)
     ['dash-chk-accounts', 'rec-chk-accounts'].forEach(id => {
       document.getElementById(id)?.addEventListener('change', (e) => {
         prefs.includeAccounts = !!e.target.checked;
-        syncSourceCheckboxes();
         saveState();
+        syncSourceCheckboxes();
         renderDashboard();
         if (!document.getElementById('records-modal-overlay')?.classList.contains('hidden')) {
           renderRecordsModal();
@@ -5819,8 +6164,8 @@
     ['dash-chk-investments', 'rec-chk-investments'].forEach(id => {
       document.getElementById(id)?.addEventListener('change', (e) => {
         prefs.includeInvestments = !!e.target.checked;
-        syncSourceCheckboxes();
         saveState();
+        syncSourceCheckboxes();
         renderDashboard();
         if (!document.getElementById('records-modal-overlay')?.classList.contains('hidden')) {
           renderRecordsModal();
@@ -5828,417 +6173,7 @@
       });
     });
 
-    // Eventos del modal de Cuenta (3 pasos)
-    inputEntity?.addEventListener('focus', () => renderEntityDropdown(inputEntity.value));
-    inputEntity?.addEventListener('input', () => renderEntityDropdown(inputEntity.value));
-    entityDropdown?.addEventListener('click', (e) => {
-      const btn = e.target.closest('.entity-pick-btn');
-      if (!btn) return;
-      pickEntity(btn.dataset.pickName || '', btn.dataset.pickSector || 'Otro', btn.dataset.pickColor || '#7C3AED');
-    });
-    document.addEventListener('click', (e) => {
-      if (!e.target.closest('#input-entity') && !e.target.closest('#entity-dropdown')) {
-        entityDropdown?.classList.add('hidden');
-      }
-    });
-
-    document.getElementById('toggle-tiered')?.addEventListener('change', (e) => {
-      document.getElementById('tiered-fields')?.classList.toggle('hidden', !e.target.checked);
-    });
-    document.getElementById('toggle-mission')?.addEventListener('change', (e) => {
-      document.getElementById('mission-fields')?.classList.toggle('hidden', !e.target.checked);
-    });
-
-    document.getElementById('btn-prev-step')?.addEventListener('click', () => {
-      if (currentStep > 1) {
-        currentStep--;
-        updateStepUI();
-      }
-    });
-
-    document.getElementById('btn-next-step')?.addEventListener('click', () => {
-      if (currentStep === 1) {
-        if (!inputEntity?.value.trim()) {
-          showToast('Selecciona o escribe una institución financiera', 'error');
-          return;
-        }
-        currentStep = 2;
-        updateStepUI();
-      } else if (currentStep === 2) {
-        const cap = parseFloat(document.getElementById('input-capital').value);
-        const rate = parseFloat(document.getElementById('input-rate').value);
-        if (Number.isNaN(cap) || cap <= 0 || Number.isNaN(rate) || rate < 0) {
-          showToast('Ingresa un capital y una tasa base válidos antes de continuar.', 'error');
-          return;
-        }
-        currentStep = 3;
-        updateStepUI();
-      } else {
-        const hasMission = !!document.getElementById('toggle-mission').checked;
-        const payload = {
-          id: editingId || ('acc-' + Date.now()),
-          entity: inputEntity.value.trim(),
-          sector: selectedSector || 'Otro',
-          alias: document.getElementById('input-alias').value.trim(),
-          startDate: document.getElementById('input-date').value,
-          color: selectedColor,
-          capital: parseFloat(document.getElementById('input-capital').value),
-          modality: document.getElementById('input-modality').value,
-          rate: parseFloat(document.getElementById('input-rate').value),
-          payout: document.getElementById('input-payout').value,
-          tiered: !!document.getElementById('toggle-tiered').checked,
-          cap: parseFloat(document.getElementById('input-cap').value) || 0,
-          excessRate: parseFloat(document.getElementById('input-excess-rate').value) || 0,
-          hasMission,
-          missionDesc: hasMission ? (document.getElementById('input-mission-desc').value.trim() || 'Cumplir condición mensual') : '',
-          missionType: document.getElementById('input-mission-type').value,
-          missionGoal: parseInt(document.getElementById('input-mission-goal').value, 10) || 1,
-          missionProgress: 0,
-          missionWhen: document.getElementById('input-mission-when').value,
-          missionDone: false,
-          missionSnoozed: false,
-          isr: parseFloat(document.getElementById('input-isr').value) || 0
-        };
-
-        if (editingId) {
-          const idx = accounts.findIndex(a => a.id === editingId);
-          if (idx !== -1) accounts[idx] = { ...accounts[idx], ...payload };
-        } else {
-          accounts.push(payload);
-        }
-
-        saveState();
-        closeModal();
-        renderAccounts();
-        renderDashboard();
-        showToast('Portafolio guardado');
-      }
-    });
-
-    // Eventos de Inversiones y Proveedor de Precios
-    document.getElementById('btn-open-inv-modal')?.addEventListener('click', () => openInvestmentModal());
-    document.getElementById('btn-close-inv-modal')?.addEventListener('click', closeInvestmentModal);
-    document.getElementById('btn-cancel-inv-modal')?.addEventListener('click', closeInvestmentModal);
-    invModalOverlay?.addEventListener('click', (e) => {
-      if (e.target === invModalOverlay) closeInvestmentModal();
-    });
-    document.getElementById('inv-filter-type')?.addEventListener('change', renderInvestments);
-    document.getElementById('inv-valuation-mode')?.addEventListener('change', updateInvAutoHelpUI);
-
-    document.getElementById('inv-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const capital = parseFloat(document.getElementById('inv-capital').value) || 0;
-      const rawCurrent = document.getElementById('inv-current').value;
-      const currentValue = rawCurrent === '' ? capital : (parseFloat(rawCurrent) || 0);
-      const quantity = parseFloat(document.getElementById('inv-quantity').value) || 0;
-      const valuationMode = document.getElementById('inv-valuation-mode').value;
-      const wasEditing = !!editingInvId;
-
-      const existing = editingInvId ? investments.find(i => i.id === editingInvId) : null;
-      const payload = {
-        id: editingInvId || ('inv-' + Date.now()),
-        name: document.getElementById('inv-name').value.trim(),
-        type: document.getElementById('inv-type').value,
-        institution: document.getElementById('inv-institution').value.trim(),
-        currency: document.getElementById('inv-currency').value,
-        capital,
-        currentValue,
-        quantity,
-        lastUnitPriceMxn: existing?.lastUnitPriceMxn || 0,
-        ticker: document.getElementById('inv-ticker').value.trim().toUpperCase(),
-        buyDate: document.getElementById('inv-buy-date').value,
-        maturityDate: document.getElementById('inv-maturity-date').value,
-        valuationMode
-      };
-
-      if (wasEditing) {
-        const idx = investments.findIndex(i => i.id === editingInvId);
-        if (idx !== -1) investments[idx] = payload;
-      } else {
-        investments.push(payload);
-      }
-
-      saveState();
-      closeInvestmentModal();
-      renderInvestments();
-      renderDashboard();
-      showToast(wasEditing ? 'Inversión actualizada' : 'Inversión guardada');
-
-      if (valuationMode === 'Automática (en vivo)') {
-        await refreshAllPrices(true);
-      }
-    });
-
-    document.getElementById('btn-refresh-prices')?.addEventListener('click', () => refreshAllPrices(false));
-    document.getElementById('btn-price-provider')?.addEventListener('click', openProviderModal);
-    document.getElementById('btn-close-provider-modal')?.addEventListener('click', closeProviderModal);
-    document.getElementById('btn-cancel-provider-modal')?.addEventListener('click', closeProviderModal);
-    providerModalOverlay?.addEventListener('click', (e) => {
-      if (e.target === providerModalOverlay) closeProviderModal();
-    });
-    document.getElementById('provider-form')?.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      prefs.finnhubApiKey = document.getElementById('input-finnhub-key').value.trim();
-      saveState();
-      closeProviderModal();
-      showToast('Configuración de proveedor guardada');
-      await refreshAllPrices(false);
-    });
-
-    // Eventos de Tarjetas, Deudas y Calendario de Pagos
-    document.getElementById('btn-open-debt-modal')?.addEventListener('click', () => openDebtModal());
-    document.getElementById('btn-close-debt-modal')?.addEventListener('click', closeDebtModal);
-    document.getElementById('btn-cancel-debt-modal')?.addEventListener('click', closeDebtModal);
-    debtModalOverlay?.addEventListener('click', (e) => {
-      if (e.target === debtModalOverlay) closeDebtModal();
-    });
-    document.getElementById('debt-filter-type')?.addEventListener('change', renderDebts);
-    document.getElementById('debt-filter-nonzero')?.addEventListener('change', renderDebts);
-
-    document.getElementById('debt-name')?.addEventListener('input', (e) => {
-      if (editingDebtId) return;
-      const val = e.target.value.trim().toLowerCase();
-      const match = DEFAULT_DEBTS.find(d => d.name.toLowerCase() === val);
-      if (match) selectDebtColor(match.color);
-    });
-
-    document.getElementById('debt-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const cutoffRaw = parseInt(document.getElementById('debt-cutoff').value, 10);
-      const dueRaw = parseInt(document.getElementById('debt-due').value, 10);
-      const wasEditing = !!editingDebtId;
-      const existing = editingDebtId ? debts.find(x => x.id === editingDebtId) : null;
-
-      const payload = {
-        id: editingDebtId || ('debt-' + Date.now()),
-        name: document.getElementById('debt-name').value.trim(),
-        type: document.getElementById('debt-type').value,
-        color: selectedDebtColor,
-        limit: parseFloat(document.getElementById('debt-limit').value) || 0,
-        balance: parseFloat(document.getElementById('debt-balance').value) || 0,
-        noInterestPayment: parseFloat(document.getElementById('debt-no-interest').value) || 0,
-        apr: parseFloat(document.getElementById('debt-apr').value) || 0,
-        cutoffDay: Number.isFinite(cutoffRaw) && cutoffRaw >= 1 && cutoffRaw <= 31 ? cutoffRaw : '',
-        dueDay: Number.isFinite(dueRaw) && dueRaw >= 1 && dueRaw <= 31 ? dueRaw : '',
-        notes: document.getElementById('debt-notes').value.trim(),
-        snoozedCycle: existing?.snoozedCycle || ''
-      };
-
-      if (wasEditing) {
-        const idx = debts.findIndex(x => x.id === editingDebtId);
-        if (idx !== -1) debts[idx] = payload;
-      } else {
-        debts.push(payload);
-      }
-
-      saveState();
-      closeDebtModal();
-      renderDebts();
-      showToast(wasEditing ? 'Tarjeta / deuda actualizada' : 'Tarjeta / deuda guardada');
-    });
-
-    document.getElementById('btn-debts-view-list')?.addEventListener('click', () => setDebtsViewMode('list'));
-    document.getElementById('btn-debts-view-cal')?.addEventListener('click', () => setDebtsViewMode('calendar'));
-    document.getElementById('btn-debt-cal-prev')?.addEventListener('click', () => {
-      debtCalMonth--;
-      if (debtCalMonth < 0) {
-        debtCalMonth = 11;
-        debtCalYear--;
-      }
-      debtCalSelectedDay = 1;
-      renderDebtCalendar();
-    });
-    document.getElementById('btn-debt-cal-next')?.addEventListener('click', () => {
-      debtCalMonth++;
-      if (debtCalMonth > 11) {
-        debtCalMonth = 0;
-        debtCalYear++;
-      }
-      debtCalSelectedDay = 1;
-      renderDebtCalendar();
-    });
-    document.getElementById('btn-debt-cal-today')?.addEventListener('click', () => {
-      const n = new Date();
-      debtCalYear = n.getFullYear();
-      debtCalMonth = n.getMonth();
-      debtCalSelectedDay = n.getDate();
-      renderDebtCalendar();
-    });
-    document.getElementById('debt-cal-chk-due')?.addEventListener('change', (e) => {
-      debtCalShowDue = !!e.target.checked;
-      renderDebtCalendar();
-    });
-    document.getElementById('debt-cal-chk-cutoff')?.addEventListener('change', (e) => {
-      debtCalShowCutoff = !!e.target.checked;
-      renderDebtCalendar();
-    });
-    document.getElementById('debt-cal-chk-nonzero')?.addEventListener('change', (e) => {
-      debtCalOnlyWithBalance = !!e.target.checked;
-      renderDebtCalendar();
-    });
-
-    document.getElementById('btn-close-debt-pay')?.addEventListener('click', closePayDebtModal);
-    document.getElementById('btn-cancel-debt-pay')?.addEventListener('click', closePayDebtModal);
-    debtPayOverlay?.addEventListener('click', (e) => {
-      if (e.target === debtPayOverlay) closePayDebtModal();
-    });
-    document.getElementById('btn-pay-no-interest')?.addEventListener('click', () => {
-      const d = debts.find(x => x.id === payingDebtId);
-      if (d && Number(d.noInterestPayment) > 0) {
-        document.getElementById('debt-pay-amount').value = d.noInterestPayment;
-      }
-    });
-    document.getElementById('btn-pay-full')?.addEventListener('click', () => {
-      const d = debts.find(x => x.id === payingDebtId);
-      if (d) document.getElementById('debt-pay-amount').value = d.balance;
-    });
-    document.getElementById('debt-pay-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const d = debts.find(x => x.id === payingDebtId);
-      if (!d) return;
-      const amount = parseFloat(document.getElementById('debt-pay-amount').value) || 0;
-      if (amount <= 0) {
-        showToast('Ingresa un monto válido para registrar el pago', 'error');
-        return;
-      }
-      const nextBal = Math.max(0, (Number(d.balance) || 0) - amount);
-      d.balance = Number(nextBal.toFixed(2));
-      if (nextBal <= 0) {
-        d.noInterestPayment = 0;
-        d.snoozedCycle = '';
-      } else if (Number(d.noInterestPayment) > 0) {
-        d.noInterestPayment = Number(Math.max(0, Math.min(nextBal, Number(d.noInterestPayment) - amount)).toFixed(2));
-      }
-      saveState();
-      closePayDebtModal();
-      renderDebts();
-      if (currentTab === 'alerts') renderAlerts();
-      showToast(`Pago de ${fmtMXN(amount)} aplicado a ${d.name}`);
-    });
-
-    // Eventos de Alertas
-    document.getElementById('select-debt-alert-days')?.addEventListener('change', (e) => {
-      prefs.debtAlertDays = parseInt(e.target.value, 10) || 5;
-      saveState();
-      renderAlerts();
-      updateAlertBadge();
-      showToast(`Avisando pagos con ${prefs.debtAlertDays} días de anticipación`);
-    });
-
-    document.getElementById('btn-restore-alerts')?.addEventListener('click', () => {
-      accounts.forEach(a => {
-        if (a.hasMission) {
-          a.missionDone = false;
-          a.missionSnoozed = false;
-          a.missionProgress = 0;
-        }
-      });
-      debts.forEach(d => {
-        d.snoozedCycle = '';
-      });
-      saveState();
-      renderAlerts();
-      updateAlertBadge();
-      showToast('Alertas restauradas');
-    });
-
-    // Auditoría con IA
-    document.getElementById('btn-audit-ai')?.addEventListener('click', () => {
-      let accTotal = 0, weightedSum = 0, tieredCount = 0;
-      accounts.forEach(a => {
-        const m = calcAccountMetrics(a);
-        const cap = Number(a.capital) || 0;
-        accTotal += cap;
-        weightedSum += cap * m.effectiveNetRate;
-        if (a.tiered && Number(a.cap) > 0 && cap > Number(a.cap)) tieredCount++;
-      });
-
-      let invTotal = 0, invInvested = 0;
-      investments.forEach(i => {
-        invTotal += Number(i.currentValue) || 0;
-        invInvested += Number(i.capital) || 0;
-      });
-
-      let debtTotal = 0, debtLimit = 0;
-      debts.forEach(d => {
-        debtTotal += Number(d.balance) || 0;
-        debtLimit += Number(d.limit) || 0;
-      });
-
-      const totalAssets = accTotal + invTotal;
-      const netWorth = totalAssets - debtTotal;
-      const avg = accTotal > 0 ? weightedSum / accTotal : 0;
-      const realRate = avg - 3.88;
-      const invPnl = invTotal - invInvested;
-      const utilPct = debtLimit > 0 ? (debtTotal / debtLimit) * 100 : 0;
-
-      const content = document.getElementById('ai-modal-content');
-      if (content) {
-        content.innerHTML = `
-          <div class="p-3.5 rounded-2xl bg-brand-50 dark:bg-brand-600/15 border border-brand-200 dark:border-brand-500/30 space-y-1">
-            <div class="text-xs font-bold text-brand-700 dark:text-brand-300">Resumen del Portafolio</div>
-            <p class="text-xs">Tienes <strong>${accounts.length}</strong> cuentas y <strong>${investments.length}</strong> inversiones (activos por <strong>${fmtMXN(totalAssets)}</strong>) menos <strong>${fmtMXN(debtTotal)}</strong> en deudas.</p>
-            <p class="text-xs font-extrabold ${netWorth >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-500'}">Patrimonio Neto: ${fmtMXN(netWorth)}</p>
-          </div>
-          <div class="space-y-2 text-xs">
-            <div class="flex items-start gap-2">
-              <span class="text-emerald-500 font-bold">•</span>
-              <span><strong>Tasa Real Estimada (Cuentas):</strong> Con inflación en 3.88%, tus cuentas rinden <strong>${realRate >= 0 ? '+' : ''}${realRate.toFixed(2)}%</strong> por encima de la inflación (promedio neto ${avg.toFixed(2)}%).</span>
-            </div>
-            <div class="flex items-start gap-2">
-              <span class="text-brand-500 font-bold">•</span>
-              <span><strong>Módulo de Inversiones:</strong> ${investments.length > 0 ? `Tienes ${fmtMXN(invTotal)} en activos con una plusvalía acumulada de <strong>${fmtMXN(invPnl, true)}</strong>.` : 'Aún no registras activos de renta variable, ETFs o criptoactivos.'}</span>
-            </div>
-            <div class="flex items-start gap-2">
-              <span class="text-rose-500 font-bold">•</span>
-              <span><strong>Uso de Crédito:</strong> Tu utilización global es de <strong>${utilPct.toFixed(1)}%</strong>${utilPct > 30 ? '. Conviene mantenerla por debajo del 30% para cuidar tu buró de crédito.' : '. Excelente nivel de utilización crediticia.'}</span>
-            </div>
-            <div class="flex items-start gap-2">
-              <span class="text-amber-500 font-bold">•</span>
-              <span><strong>Topes Escalonados:</strong> ${tieredCount > 0 ? `Tienes ${tieredCount} cuenta(s) rebasando el tope promocional. Considera mover el excedente a otra institución.` : 'No estás rebasando ningún tope escalonado actualmente.'}</span>
-            </div>
-            <div class="flex items-start gap-2">
-              <span class="text-sky-500 font-bold">•</span>
-              <span><strong>Diversificación:</strong> ${accounts.length + investments.length < 3 ? 'Te recomendamos diversificar en al menos 3 instrumentos.' : 'Buen nivel de diversificación entre múltiples instituciones y activos.'}</span>
-            </div>
-          </div>
-        `;
-      }
-      document.getElementById('ai-modal-overlay')?.classList.remove('hidden');
-      safeIcons();
-    });
-
-    document.getElementById('btn-close-ai')?.addEventListener('click', () => document.getElementById('ai-modal-overlay')?.classList.add('hidden'));
-    document.getElementById('btn-ok-ai')?.addEventListener('click', () => document.getElementById('ai-modal-overlay')?.classList.add('hidden'));
-    document.getElementById('ai-modal-overlay')?.addEventListener('click', (e) => {
-      if (e.target.id === 'ai-modal-overlay') document.getElementById('ai-modal-overlay')?.classList.add('hidden');
-    });
-
-    document.getElementById('btn-theme')?.addEventListener('click', () => {
-      prefs.dark = !prefs.dark;
-      document.documentElement.classList.toggle('dark', prefs.dark);
-      saveState();
-      updateThemeUI();
-      if (currentTab === 'dashboard') renderDashboard();
-      if (!document.getElementById('history-modal-overlay')?.classList.contains('hidden')) {
-        renderMonthlyHistory();
-      }
-    });
-
-    document.getElementById('btn-privacy')?.addEventListener('click', () => {
-      prefs.hidden = !prefs.hidden;
-      saveState();
-      updatePrivacyUI();
-      renderDashboard();
-      renderAccounts();
-      renderInvestments();
-      renderDebts();
-      if (currentTab === 'alerts') renderAlerts();
-      if (!document.getElementById('history-modal-overlay')?.classList.contains('hidden')) {
-        renderMonthlyHistory();
-      }
-    });
-
+    // Controles del Dashboard
     document.getElementById('seg-entity')?.addEventListener('click', () => {
       chartMode = 'entity';
       document.getElementById('seg-entity').className = 'py-2 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm transition-all';
@@ -6293,33 +6228,421 @@
       renderProjectionChart(total, avgRate);
     });
 
-    document.querySelectorAll('.nav-btn').forEach(btn => {
-      btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-    });
+    // Modal de Cuentas (3 pasos)
     document.getElementById('btn-open-modal')?.addEventListener('click', openModal);
     document.getElementById('btn-close-modal')?.addEventListener('click', closeModal);
     document.getElementById('modal-overlay')?.addEventListener('click', (e) => {
       if (e.target.id === 'modal-overlay') closeModal();
     });
 
-    // ==================== HISTÓRICO Y ADMINISTRADOR ====================
+    inputEntity?.addEventListener('focus', () => renderEntityDropdown(inputEntity.value));
+    inputEntity?.addEventListener('input', () => renderEntityDropdown(inputEntity.value));
+    entityDropdown?.addEventListener('click', (e) => {
+      const btn = e.target.closest('.entity-pick-btn');
+      if (!btn) return;
+      pickEntity(btn.dataset.pickName || '', btn.dataset.pickSector || 'Otro', btn.dataset.pickColor || '#7C3AED');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#input-entity') && !e.target.closest('#entity-dropdown')) {
+        entityDropdown?.classList.add('hidden');
+      }
+    });
+
+    document.getElementById('toggle-tiered')?.addEventListener('change', (e) => {
+      document.getElementById('tiered-fields')?.classList.toggle('hidden', !e.target.checked);
+    });
+    document.getElementById('toggle-mission')?.addEventListener('change', (e) => {
+      document.getElementById('mission-fields')?.classList.toggle('hidden', !e.target.checked);
+    });
+
+    document.getElementById('btn-prev-step')?.addEventListener('click', () => {
+      if (currentStep > 1) {
+        currentStep--;
+        updateStepUI();
+      }
+    });
+
+    document.getElementById('btn-next-step')?.addEventListener('click', () => {
+      if (currentStep === 1) {
+        if (!inputEntity?.value.trim()) {
+          showToast('Selecciona o escribe una institución financiera', 'error');
+          return;
+        }
+        currentStep = 2;
+        updateStepUI();
+      } else if (currentStep === 2) {
+        const cap = parseFloat(document.getElementById('input-capital').value);
+        const rate = parseFloat(document.getElementById('input-rate').value);
+        if (isNaN(cap) || cap <= 0 || isNaN(rate) || rate < 0) {
+          showToast('Ingresa un capital y una tasa base válidos antes de continuar.', 'error');
+          return;
+        }
+        currentStep = 3;
+        updateStepUI();
+      } else {
+        const wasEditing = !!editingId;
+        const hasMission = document.getElementById('toggle-mission').checked;
+        const existing = wasEditing ? accounts.find(a => a.id === editingId) : null;
+        const payload = {
+          id: editingId || ('acc-' + Date.now()),
+          entity: inputEntity.value.trim(),
+          sector: selectedSector || 'Otro',
+          alias: document.getElementById('input-alias').value.trim(),
+          startDate: document.getElementById('input-date').value,
+          color: selectedColor,
+          capital: parseFloat(document.getElementById('input-capital').value),
+          modality: document.getElementById('input-modality').value,
+          rate: parseFloat(document.getElementById('input-rate').value),
+          payout: document.getElementById('input-payout').value,
+          tiered: document.getElementById('toggle-tiered').checked,
+          cap: parseFloat(document.getElementById('input-cap').value) || 0,
+          excessRate: parseFloat(document.getElementById('input-excess-rate').value) || 0,
+          hasMission,
+          missionDesc: hasMission ? (document.getElementById('input-mission-desc').value.trim() || 'Cumplir condición mensual') : '',
+          missionType: document.getElementById('input-mission-type').value,
+          missionGoal: parseInt(document.getElementById('input-mission-goal').value, 10) || 1,
+          missionProgress: existing && hasMission ? (Number(existing.missionProgress) || 0) : 0,
+          missionWhen: document.getElementById('input-mission-when').value,
+          missionDone: existing && hasMission ? !!existing.missionDone : false,
+          missionSnoozed: existing && hasMission ? !!existing.missionSnoozed : false,
+          isr: parseFloat(document.getElementById('input-isr').value) || 0
+        };
+
+        if (wasEditing) {
+          const idx = accounts.findIndex(a => a.id === editingId);
+          if (idx !== -1) accounts[idx] = { ...accounts[idx], ...payload };
+        } else {
+          accounts.push(payload);
+        }
+
+        saveState();
+        closeModal();
+        renderAccounts();
+        renderDashboard();
+        showToast(wasEditing ? 'Cuenta actualizada' : 'Portafolio guardado');
+      }
+    });
+
+    // Inversiones y proveedor de precios en vivo
+    document.getElementById('btn-open-inv-modal')?.addEventListener('click', () => openInvestmentModal());
+    document.getElementById('btn-close-inv-modal')?.addEventListener('click', closeInvestmentModal);
+    document.getElementById('btn-cancel-inv-modal')?.addEventListener('click', closeInvestmentModal);
+    invModalOverlay?.addEventListener('click', (e) => {
+      if (e.target === invModalOverlay) closeInvestmentModal();
+    });
+    document.getElementById('inv-valuation-mode')?.addEventListener('change', updateInvAutoHelpUI);
+    document.getElementById('inv-filter-type')?.addEventListener('change', renderInvestments);
+    document.getElementById('btn-refresh-prices')?.addEventListener('click', () => refreshAllPrices(false));
+
+    document.getElementById('inv-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const wasEditing = !!editingInvId;
+      const capital = parseFloat(document.getElementById('inv-capital').value) || 0;
+      const rawCurrent = document.getElementById('inv-current').value;
+      const currentValue = rawCurrent === '' ? capital : (parseFloat(rawCurrent) || 0);
+      const qtyVal = parseFloat(document.getElementById('inv-quantity').value);
+      const quantity = Number.isFinite(qtyVal) && qtyVal > 0 ? qtyVal : 0;
+      const ticker = document.getElementById('inv-ticker').value.trim().toUpperCase();
+      const valuationMode = document.getElementById('inv-valuation-mode').value;
+      const existing = wasEditing ? investments.find(i => i.id === editingInvId) : null;
+
+      const payload = {
+        id: editingInvId || ('inv-' + Date.now()),
+        name: document.getElementById('inv-name').value.trim(),
+        type: document.getElementById('inv-type').value,
+        institution: document.getElementById('inv-institution').value.trim(),
+        currency: document.getElementById('inv-currency').value,
+        capital,
+        currentValue,
+        quantity,
+        lastUnitPriceMxn: existing?.lastUnitPriceMxn || 0,
+        buyDate: document.getElementById('inv-buy-date').value,
+        maturityDate: document.getElementById('inv-maturity-date').value,
+        valuationMode,
+        ticker
+      };
+
+      if (wasEditing) {
+        const idx = investments.findIndex(i => i.id === editingInvId);
+        if (idx !== -1) investments[idx] = payload;
+      } else {
+        investments.push(payload);
+      }
+
+      saveState();
+      closeInvestmentModal();
+      renderInvestments();
+      renderDashboard();
+      showToast(wasEditing ? 'Inversión actualizada' : 'Inversión guardada');
+
+      if (valuationMode === 'Automática (en vivo)') {
+        await refreshAllPrices(true);
+      }
+    });
+
+    document.getElementById('btn-price-provider')?.addEventListener('click', openProviderModal);
+    document.getElementById('btn-close-provider-modal')?.addEventListener('click', closeProviderModal);
+    document.getElementById('btn-cancel-provider-modal')?.addEventListener('click', closeProviderModal);
+    providerModalOverlay?.addEventListener('click', (e) => {
+      if (e.target === providerModalOverlay) closeProviderModal();
+    });
+    document.getElementById('provider-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      prefs.finnhubApiKey = document.getElementById('input-finnhub-key').value.trim();
+      saveState();
+      closeProviderModal();
+      showToast('Configuración del proveedor guardada');
+      await refreshAllPrices(false);
+    });
+
+    // Tarjetas, Deudas y Calendario de Pagos
+    document.getElementById('btn-open-debt-modal')?.addEventListener('click', () => openDebtModal());
+    document.getElementById('btn-close-debt-modal')?.addEventListener('click', closeDebtModal);
+    document.getElementById('btn-cancel-debt-modal')?.addEventListener('click', closeDebtModal);
+    debtModalOverlay?.addEventListener('click', (e) => {
+      if (e.target === debtModalOverlay) closeDebtModal();
+    });
+    document.getElementById('debt-filter-type')?.addEventListener('change', renderDebts);
+    document.getElementById('debt-filter-nonzero')?.addEventListener('change', renderDebts);
+    document.getElementById('btn-debts-view-list')?.addEventListener('click', () => setDebtsViewMode('list'));
+    document.getElementById('btn-debts-view-cal')?.addEventListener('click', () => setDebtsViewMode('calendar'));
+
+    document.getElementById('btn-debt-cal-prev')?.addEventListener('click', () => {
+      debtCalMonth--;
+      if (debtCalMonth < 0) {
+        debtCalMonth = 11;
+        debtCalYear--;
+      }
+      renderDebtCalendar();
+    });
+    document.getElementById('btn-debt-cal-next')?.addEventListener('click', () => {
+      debtCalMonth++;
+      if (debtCalMonth > 11) {
+        debtCalMonth = 0;
+        debtCalYear++;
+      }
+      renderDebtCalendar();
+    });
+    document.getElementById('btn-debt-cal-today')?.addEventListener('click', () => {
+      const now = new Date();
+      debtCalYear = now.getFullYear();
+      debtCalMonth = now.getMonth();
+      debtCalSelectedDay = now.getDate();
+      renderDebtCalendar();
+    });
+    document.getElementById('debt-cal-chk-due')?.addEventListener('change', (e) => {
+      debtCalShowDue = !!e.target.checked;
+      renderDebtCalendar();
+    });
+    document.getElementById('debt-cal-chk-cutoff')?.addEventListener('change', (e) => {
+      debtCalShowCutoff = !!e.target.checked;
+      renderDebtCalendar();
+    });
+    document.getElementById('debt-cal-chk-nonzero')?.addEventListener('change', (e) => {
+      debtCalOnlyWithBalance = !!e.target.checked;
+      renderDebtCalendar();
+    });
+
+    document.getElementById('debt-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const wasEditing = !!editingDebtId;
+      const existing = wasEditing ? debts.find(d => d.id === editingDebtId) : null;
+      const cutoffRaw = parseInt(document.getElementById('debt-cutoff').value, 10);
+      const dueRaw = parseInt(document.getElementById('debt-due').value, 10);
+      const cutoffDay = Number.isFinite(cutoffRaw) && cutoffRaw >= 1 && cutoffRaw <= 31 ? cutoffRaw : '';
+      const dueDay = Number.isFinite(dueRaw) && dueRaw >= 1 && dueRaw <= 31 ? dueRaw : '';
+
+      const payload = {
+        id: editingDebtId || ('debt-' + Date.now()),
+        name: document.getElementById('debt-name').value.trim(),
+        type: document.getElementById('debt-type').value,
+        color: selectedDebtColor || '#7C3AED',
+        limit: parseFloat(document.getElementById('debt-limit').value) || 0,
+        balance: parseFloat(document.getElementById('debt-balance').value) || 0,
+        noInterestPayment: parseFloat(document.getElementById('debt-no-interest').value) || 0,
+        apr: parseFloat(document.getElementById('debt-apr').value) || 0,
+        cutoffDay,
+        dueDay,
+        notes: document.getElementById('debt-notes').value.trim(),
+        snoozedCycle: existing && String(existing.dueDay) === String(dueDay) ? (existing.snoozedCycle || '') : ''
+      };
+
+      if (wasEditing) {
+        const idx = debts.findIndex(d => d.id === editingDebtId);
+        if (idx !== -1) debts[idx] = payload;
+      } else {
+        debts.push(payload);
+      }
+
+      saveState();
+      closeDebtModal();
+      renderDebts();
+      if (currentTab === 'alerts') renderAlerts();
+      showToast(wasEditing ? 'Tarjeta / deuda actualizada' : 'Tarjeta / deuda guardada');
+    });
+
+    document.getElementById('btn-close-debt-pay')?.addEventListener('click', closePayDebtModal);
+    document.getElementById('btn-cancel-debt-pay')?.addEventListener('click', closePayDebtModal);
+    debtPayOverlay?.addEventListener('click', (e) => {
+      if (e.target === debtPayOverlay) closePayDebtModal();
+    });
+    document.getElementById('btn-pay-no-interest')?.addEventListener('click', () => {
+      const d = debts.find(x => x.id === payingDebtId);
+      if (d && Number(d.noInterestPayment) > 0) {
+        document.getElementById('debt-pay-amount').value = d.noInterestPayment;
+      }
+    });
+    document.getElementById('btn-pay-full')?.addEventListener('click', () => {
+      const d = debts.find(x => x.id === payingDebtId);
+      if (d) {
+        document.getElementById('debt-pay-amount').value = d.balance;
+      }
+    });
+    document.getElementById('debt-pay-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const d = debts.find(x => x.id === payingDebtId);
+      if (!d) return;
+      const amt = parseFloat(document.getElementById('debt-pay-amount').value) || 0;
+      if (amt <= 0) {
+        showToast('Ingresa un monto válido para registrar el pago', 'error');
+        return;
+      }
+      const nextBal = Math.max(0, Number(((Number(d.balance) || 0) - amt).toFixed(2)));
+      d.balance = nextBal;
+      if (Number(d.noInterestPayment) > 0) {
+        d.noInterestPayment = Math.max(0, Math.min(nextBal, Number((Number(d.noInterestPayment) - amt).toFixed(2))));
+      }
+      if (nextBal <= 0) d.snoozedCycle = '';
+      saveState();
+      closePayDebtModal();
+      renderDebts();
+      if (currentTab === 'alerts') renderAlerts();
+      showToast(nextBal <= 0 ? `¡${d.name} liquidada!` : `Pago de ${fmtMXN(amt)} aplicado a ${d.name}`);
+    });
+
+    // Alertas inteligentes
+    document.getElementById('select-debt-alert-days')?.addEventListener('change', (e) => {
+      prefs.debtAlertDays = Math.max(1, parseInt(e.target.value, 10) || 5);
+      saveState();
+      renderAlerts();
+      if (currentTab === 'debts') renderDebts();
+      showToast(`Aviso de pagos configurado a ${prefs.debtAlertDays} días`);
+    });
+
+    document.getElementById('btn-restore-alerts')?.addEventListener('click', () => {
+      accounts.forEach(a => {
+        if (a.hasMission) {
+          a.missionDone = false;
+          a.missionSnoozed = false;
+          a.missionProgress = 0;
+        }
+      });
+      debts.forEach(d => {
+        d.snoozedCycle = '';
+      });
+      saveState();
+      renderAlerts();
+      showToast('Alertas restauradas');
+    });
+
+    // Auditoría IA
+    document.getElementById('btn-audit-ai')?.addEventListener('click', () => {
+      let accTotal = 0, weightedSum = 0, tieredCount = 0;
+      accounts.forEach(a => {
+        const m = calcAccountMetrics(a);
+        const cap = Number(a.capital) || 0;
+        accTotal += cap;
+        weightedSum += cap * m.effectiveNetRate;
+        if (a.tiered && cap > (Number(a.cap) || 0)) tieredCount++;
+      });
+      let invTotal = 0, invInvested = 0;
+      investments.forEach(i => {
+        invTotal += Number(i.currentValue) || 0;
+        invInvested += Number(i.capital) || 0;
+      });
+      let debtTotal = 0, debtLimit = 0;
+      debts.forEach(d => {
+        debtTotal += Number(d.balance) || 0;
+        debtLimit += Number(d.limit) || 0;
+      });
+
+      const totalAssets = accTotal + invTotal;
+      const netWorth = totalAssets - debtTotal;
+      const avg = accTotal > 0 ? weightedSum / accTotal : 0;
+      const realRate = avg - 3.88;
+      const invPnl = invTotal - invInvested;
+      const utilPct = debtLimit > 0 ? (debtTotal / debtLimit) * 100 : 0;
+
+      const content = document.getElementById('ai-modal-content');
+      if (content) {
+        content.innerHTML = `
+          <div class="p-3.5 rounded-2xl bg-brand-50 dark:bg-brand-600/15 border border-brand-200 dark:border-brand-500/30">
+            <div class="text-xs font-bold text-brand-700 dark:text-brand-300">Resumen del Portafolio</div>
+            <p class="text-xs mt-1">Activos: <strong>${fmtMXN(totalAssets)}</strong> · Deudas: <strong class="text-rose-500">${fmtMXN(debtTotal)}</strong> · Patrimonio Neto: <strong>${fmtMXN(netWorth)}</strong>.</p>
+          </div>
+          <div class="space-y-2 text-xs">
+            <div class="flex items-start gap-2">
+              <span class="text-emerald-500 font-bold">•</span>
+              <span><strong>Tasa Real (Cuentas):</strong> Tasa prom. de <strong>${avg.toFixed(2)}%</strong>; con inflación en 3.88% rindes aprox. <strong>${realRate >= 0 ? '+' : ''}${realRate.toFixed(2)}%</strong> real.</span>
+            </div>
+            <div class="flex items-start gap-2">
+              <span class="text-brand-500 font-bold">•</span>
+              <span><strong>Inversiones:</strong> ${investments.length > 0 ? `${fmtMXN(invTotal)} en activos con plusvalía de <strong>${fmtMXN(invPnl, true)}</strong>.` : 'Aún no registras activos en la pestaña Inversiones.'}</span>
+            </div>
+            <div class="flex items-start gap-2">
+              <span class="text-rose-500 font-bold">•</span>
+              <span><strong>Uso de Crédito:</strong> ${debtLimit > 0 ? `Usas el <strong>${utilPct.toFixed(1)}%</strong> de tu línea total (${fmtMXN(debtLimit)}). ${utilPct > 30 ? 'Procura bajar de 30% para mejorar tu historial crediticio.' : 'Excelente nivel de utilización.'}` : 'Agrega el límite de crédito de tus tarjetas para evaluar tu utilización.'}</span>
+            </div>
+            <div class="flex items-start gap-2">
+              <span class="text-amber-500 font-bold">•</span>
+              <span><strong>Topes Escalonados:</strong> ${tieredCount > 0 ? `Tienes ${tieredCount} cuenta(s) rebasando el tope promocional. Considera mover el excedente a otra institución con mejor tasa.` : 'No estás rebasando ningún tope escalonado actualmente.'}</span>
+            </div>
+          </div>
+        `;
+      }
+      document.getElementById('ai-modal-overlay')?.classList.remove('hidden');
+      safeIcons();
+    });
+    document.getElementById('btn-close-ai')?.addEventListener('click', () => document.getElementById('ai-modal-overlay')?.classList.add('hidden'));
+    document.getElementById('btn-ok-ai')?.addEventListener('click', () => document.getElementById('ai-modal-overlay')?.classList.add('hidden'));
+    document.getElementById('ai-modal-overlay')?.addEventListener('click', (e) => {
+      if (e.target.id === 'ai-modal-overlay') document.getElementById('ai-modal-overlay')?.classList.add('hidden');
+    });
+
+    // Confirmación de eliminación compartida
+    document.getElementById('btn-cancel-delete-account')?.addEventListener('click', closeDeleteAccountModal);
+    deleteAccountOverlay?.addEventListener('click', (e) => {
+      if (e.target === deleteAccountOverlay) closeDeleteAccountModal();
+    });
+    document.getElementById('btn-confirm-delete-account')?.addEventListener('click', () => {
+      if (!pendingDeleteTarget) return;
+      const { kind, id } = pendingDeleteTarget;
+      closeDeleteAccountModal();
+      if (kind === 'account') deleteAccount(id);
+      else if (kind === 'investment') deleteInvestment(id);
+      else if (kind === 'debt') deleteDebt(id);
+      else if (kind === 'history') deleteHistoryMonth(id);
+    });
+
+    // Menú lateral: accesos y modales
     document.getElementById('menu-records')?.addEventListener('click', () => {
       drawerOverlay?.classList.add('hidden');
       renderRecordsModal();
       recordsOverlay?.classList.remove('hidden');
       safeIcons();
     });
-    document.getElementById('menu-monthly-history')?.addEventListener('click', () => {
-      drawerOverlay?.classList.add('hidden');
-      openMonthlyHistoryModal();
+    document.getElementById('btn-close-records')?.addEventListener('click', () => recordsOverlay?.classList.add('hidden'));
+    recordsOverlay?.addEventListener('click', (e) => {
+      if (e.target === recordsOverlay) recordsOverlay?.classList.add('hidden');
     });
     document.getElementById('btn-open-history-from-records')?.addEventListener('click', () => {
       recordsOverlay?.classList.add('hidden');
       openMonthlyHistoryModal();
     });
-    document.getElementById('btn-close-records')?.addEventListener('click', () => recordsOverlay?.classList.add('hidden'));
-    recordsOverlay?.addEventListener('click', (e) => {
-      if (e.target === recordsOverlay) recordsOverlay.classList.add('hidden');
+
+    document.getElementById('menu-monthly-history')?.addEventListener('click', () => {
+      drawerOverlay?.classList.add('hidden');
+      openMonthlyHistoryModal();
     });
 
     document.getElementById('menu-freedom')?.addEventListener('click', () => {
@@ -6348,34 +6671,21 @@
       drawerOverlay?.classList.add('hidden');
       openAdminModal();
     });
-
-    function openAdminModal() {
-      adminConfirmBox?.classList.add('hidden');
-      btnAdminReset?.classList.remove('hidden');
-      const emailEl = document.getElementById('admin-auth-email');
-      const uidEl = document.getElementById('admin-auth-uid');
-      if (emailEl) emailEl.textContent = getDisplayIdentity(firebaseUser) || '—';
-      if (uidEl) uidEl.textContent = firebaseUser?.uid || '—';
-      const summary = document.getElementById('admin-records-summary');
-      if (summary) {
-        summary.textContent = `Récord diario: ${fmtMXN(records.maxDaily, true)} · Récord mensual: ${fmtMXN(records.maxMonthly, true)}`;
-      }
-      adminOverlay?.classList.remove('hidden');
-      safeIcons();
-    }
-
+    document.getElementById('btn-close-admin')?.addEventListener('click', () => adminOverlay?.classList.add('hidden'));
+    adminOverlay?.addEventListener('click', (e) => {
+      if (e.target === adminOverlay) adminOverlay?.classList.add('hidden');
+    });
     document.getElementById('btn-admin-open-backup')?.addEventListener('click', () => {
       adminOverlay?.classList.add('hidden');
       openBackupModal();
     });
-
     document.getElementById('btn-admin-send-reset')?.addEventListener('click', async () => {
       if (!auth || !firebaseUser?.email) {
-        showToast('No hay cuenta asociada a esta sesión', 'error');
+        showToast('No hay correo asociado a la sesión actual', 'error');
         return;
       }
       if (isSyntheticEmail(firebaseUser.email)) {
-        showToast('Los usuarios sin correo real se restablecen desde Firebase Console → Authentication.', 'error');
+        showToast('Tu cuenta usa usuario interno sin correo real; cambia la clave desde Firebase Console > Authentication.', 'error');
         return;
       }
       try {
@@ -6385,12 +6695,6 @@
         showToast(formatFirebaseError(err), 'error');
       }
     });
-
-    document.getElementById('btn-close-admin')?.addEventListener('click', () => adminOverlay?.classList.add('hidden'));
-    adminOverlay?.addEventListener('click', (e) => {
-      if (e.target === adminOverlay) adminOverlay.classList.add('hidden');
-    });
-
     btnAdminReset?.addEventListener('click', () => {
       btnAdminReset.classList.add('hidden');
       adminConfirmBox?.classList.remove('hidden');
@@ -6416,15 +6720,12 @@
 
     document.getElementById('menu-about')?.addEventListener('click', () => {
       drawerOverlay?.classList.add('hidden');
-      showToast('Finanzas JJ v2.1 · Usuario en Nube (Firebase Auth + Firestore)');
+      showToast('Finanzas JJ v2.0 · Firebase Auth + Firestore en tiempo real');
     });
 
     document.getElementById('btn-logout-demo')?.addEventListener('click', async () => {
       drawerOverlay?.classList.add('hidden');
       try {
-        if (hasUnsavedChanges && isCloudHydrated && firebaseUser) {
-          await syncSaveToCloud(true);
-        }
         if (auth) await signOut(auth);
         showToast('Sesión cerrada');
       } catch (err) {
@@ -6432,36 +6733,13 @@
       }
     });
 
-    // ==================== EVENTOS DE AUTH Y TARJETAS DASHBOARD ====================
+    // Listeners de autenticación
     document.getElementById('auth-tab-login')?.addEventListener('click', () => setAuthMode('login'));
     document.getElementById('auth-tab-register')?.addEventListener('click', () => setAuthMode('register'));
     document.getElementById('auth-toggle-theme')?.addEventListener('click', () => {
       prefs.dark = !prefs.dark;
       document.documentElement.classList.toggle('dark', prefs.dark);
-      if (firebaseUser && isCloudHydrated) saveState(false);
       updateThemeUI();
-    });
-
-    document.getElementById('btn-forgot-password')?.addEventListener('click', async () => {
-      const parsed = normalizeIdentifierToEmail(document.getElementById('login-username').value);
-      if (parsed.error) {
-        showAuthError('Escribe tu usuario o correo electrónico arriba.');
-        return;
-      }
-      if (parsed.isSynthetic) {
-        showAuthError('Las cuentas creadas con nombre de usuario (sin correo real) no reciben correos de recuperación. Restablece la contraseña desde Firebase Console → Authentication.');
-        return;
-      }
-      if (!auth) {
-        showAuthError('Firebase Auth todavía no está disponible.');
-        return;
-      }
-      try {
-        await sendPasswordResetEmail(auth, parsed.email);
-        showAuthSuccess(`Te enviamos un enlace para restablecer tu contraseña a ${parsed.email}. Revisa tu correo o spam.`);
-      } catch (err) {
-        showAuthError(formatFirebaseError(err));
-      }
     });
 
     document.querySelectorAll('[data-toggle-pass]').forEach(btn => {
@@ -6478,31 +6756,54 @@
       });
     });
 
+    document.getElementById('btn-forgot-password')?.addEventListener('click', async () => {
+      if (!cloudEnabled || !auth) {
+        showAuthError('Firebase Authentication aún no está disponible.');
+        return;
+      }
+      const rawId = document.getElementById('login-username').value;
+      const parsed = normalizeIdentifierToEmail(rawId);
+      if (parsed.error) {
+        showAuthError('Escribe primero tu correo para enviarte el enlace de recuperación.');
+        return;
+      }
+      if (parsed.isSynthetic) {
+        showAuthError('El restablecimiento por correo solo aplica para cuentas creadas con un correo electrónico real.');
+        return;
+      }
+      try {
+        await sendPasswordResetEmail(auth, parsed.email);
+        showAuthSuccess(`Enviamos un enlace para restablecer tu contraseña a ${parsed.email}.`);
+      } catch (err) {
+        showAuthError(formatFirebaseError(err));
+      }
+    });
+
     document.getElementById('auth-login-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const parsed = normalizeIdentifierToEmail(document.getElementById('login-username').value);
+      if (!cloudEnabled || !auth) {
+        showAuthError('Firebase Authentication aún no está disponible.');
+        return;
+      }
+      const rawId = document.getElementById('login-username').value;
       const password = document.getElementById('login-password').value;
-      const submitBtn = document.getElementById('auth-submit-btn');
-
+      const parsed = normalizeIdentifierToEmail(rawId);
       if (parsed.error) {
         showAuthError(parsed.error);
         return;
       }
-      if (password.length < 6) {
+      if (!password || password.length < 6) {
         showAuthError('La contraseña debe tener al menos 6 caracteres.');
         return;
       }
-      if (!auth || !cloudEnabled) {
-        showAuthError('No se pudo conectar con Firebase Authentication. Revisa tu conexión.');
-        return;
-      }
 
-      document.getElementById('auth-error')?.classList.add('hidden');
-      document.getElementById('auth-success')?.classList.add('hidden');
+      const submitBtn = document.getElementById('auth-submit-btn');
       if (submitBtn) {
         submitBtn.disabled = true;
-        submitBtn.textContent = authMode === 'register' ? 'Creando cuenta...' : 'Iniciando sesión...';
+        submitBtn.textContent = authMode === 'register' ? 'Creando cuenta...' : 'Entrando...';
       }
+      document.getElementById('auth-error')?.classList.add('hidden');
+      document.getElementById('auth-success')?.classList.add('hidden');
 
       try {
         pendingAuthToast = authMode === 'register'
