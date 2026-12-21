@@ -1978,7 +1978,7 @@
     };
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'finanzas-jj-web';
     const rawFirebaseConfig = typeof __firebase_config !== 'undefined' ? __firebase_config : null;
-    const FIRESTORE_DATABASE_ID = '(default)';
+    const FIRESTORE_DATABASE_ID = 'default';
 
     let firebaseApp = null;
     let auth = null;
@@ -2055,13 +2055,13 @@
         'auth/network-request-failed': 'Error de red al conectar con Firebase. Revisa tu conexión.',
         'auth/unauthorized-domain': 'Dominio no autorizado. Agrega este dominio en Firebase Console > Authentication > Settings > Authorized domains.',
         'auth/operation-not-allowed': 'El método Correo/Contraseña no está habilitado en Firebase Console > Authentication > Sign-in method.',
-        'database-not-found': `La base de datos Firestore "${FIRESTORE_DATABASE_ID}" no existe en el proyecto "${activeProjectId || 'jjfinanzas-9ddd2'}". Créala en Firebase Console > Firestore Database (modo Nativo, ID exacto "(default)").`,
+        'database-not-found': `La base de datos Firestore "${FIRESTORE_DATABASE_ID}" no existe en el proyecto "${activeProjectId || 'jjfinanzas-9ddd2'}". Verifica el ID exacto en Firebase Console > Firestore Database (modo Nativo).`,
         'failed-precondition': `Firestore requiere configuración adicional en Firebase Console.${detail ? ` (${detail})` : ''}`,
         'invalid-argument': `Datos inválidos para Firestore (verifica que el archivo no supere 1 MB).${detail ? ` (${detail})` : ''}`,
         'permission-denied': 'Firestore rechazó el acceso (permission-denied). Actualiza las reglas para artifacts/{appId}/users/{userId}.',
         'unavailable': navigator.onLine === false
           ? 'Tu dispositivo no tiene conexión a internet. Reconéctate e intenta de nuevo.'
-          : `No se pudo conectar con Firestore (${detail || 'client is offline'}). Verifica que la base de datos "(default)" esté creada en Firebase Console y que ningún bloqueador (AdBlock, Brave Shields, VPN, antivirus o proxy) bloquee firestore.googleapis.com.`
+          : `No se pudo conectar con Firestore (${detail || 'client is offline'}). Verifica que la base de datos "${FIRESTORE_DATABASE_ID}" esté creada en Firebase Console y que ningún bloqueador (AdBlock, Brave Shields, VPN, antivirus o proxy) bloquee firestore.googleapis.com.`
       };
       return map[code] || (detail ? `${code ? code + ': ' : ''}${detail}` : 'Error desconocido al conectar con Firebase.');
     }
@@ -2530,7 +2530,7 @@
           docData = docExists ? (snap.data() || {}) : null;
         } catch (sdkErr) {
           if (sdkErr?.code === 'unavailable') {
-            // Respaldo inmediato vía HTTPS REST API (diagnostica si falta la DB "(default)" o eluden bloqueos de WebChannel)
+            // Respaldo inmediato vía HTTPS REST API (diagnostica si falta la DB o evita bloqueos de WebChannel)
             const restSnap = await firestoreRestGet(uid);
             docExists = restSnap.exists;
             docData = restSnap.data;
